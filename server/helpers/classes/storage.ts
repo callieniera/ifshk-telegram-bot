@@ -9,7 +9,8 @@ const __dirname = dirname(__filename);
 const _dbDir = resolve(__dirname, "../../../database");
 if (!existsSync(_dbDir)) mkdirSync(_dbDir, { recursive: true });
 
-const _sharedDB = new DatabaseSync(join(_dbDir, "storage.db"));
+const _sharedDB = new DatabaseSync(join(_dbDir, "storage.db"), { timeout: 5000 });
+_sharedDB.exec("PRAGMA busy_timeout = 5000");
 _sharedDB.exec("PRAGMA journal_mode = WAL");
 
 type JsonRecord = Record<string, unknown>;
