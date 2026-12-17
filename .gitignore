@@ -2,6 +2,8 @@ package-lock.json
 
 test*
 test/
+!tests/
+!tests/**
 
 node_modules/
 jspm_packages/

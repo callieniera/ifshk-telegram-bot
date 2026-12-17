@@ -87,9 +87,9 @@ class HTTPToken {
 	}
 
 	// Store the token on the reply as an HttpOnly + Secure cookie.
-	// SameSite=None lets a cross-origin web client send the cookie back; switch to
-	// "Lax"/"Strict" if the API and the client share the same origin.
-	setCookieHeader(reply, token, { sameSite = "None" } = {}) {
+	// SameSite=Lax works for same-origin deployments; switch to "None" only if
+	// the API and the client are served cross-origin.
+	setCookieHeader(reply, token, { sameSite = "Lax" } = {}) {
 		const flags = ["Path=/", "HttpOnly", "Secure", "Max-Age=21600", sameSite ? `SameSite=${sameSite}` : ""].filter(Boolean).join("; ");
 		reply.header("set-cookie", `${this.#COOKIE_NAME}=${encodeURIComponent(String(token))}; ${flags}`);
 		return reply;

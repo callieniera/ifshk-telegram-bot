@@ -22,23 +22,25 @@ class HTTPPostHandler {
 			// Resolve the submitting identity from the token cookie.
 			const rawToken = this.#instances.http.token.readCookie(request);
 			let user_info;
+			let issuedToken = null;
 			if (rawToken) {
 				const verified = this.#instances.http.token.verify(rawToken);
 				if (!verified) return reply.code(401).send({ ok: false, error: "unauthorized" });
 				user_info = { id: verified.id, language_code: verified.languageCode };
 			} else {
 				// First submission: no token cookie yet — mint a uuid token for the caller and
-				// hand it back as an HttpOnly + Secure cookie.
+				// hand it back as an HttpOnly + Secure cookie only if the submission succeeds.
 				const languageCode = this.#firstLanguage(request.headers);
 				const issued = this.#instances.http.token.issue(languageCode);
 				user_info = { id: issued.id, language_code: issued.languageCode };
-				this.#instances.http.token.setCookieHeader(reply, issued.token);
+				issuedToken = issued.token;
 			}
 
 			const res = await evtObj.submit(String(stat), user_info);
 
 			// Success: submit() returns an object.  Failure: it returns a string / undefined.
 			if (res && typeof res === "object") {
+				if (issuedToken) this.#instances.http.token.setCookieHeader(reply, issuedToken);
 				return reply.code(200).send({ ok: true, result: res });
 			}
 

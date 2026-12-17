@@ -4,7 +4,7 @@ class API {
 			const params = new URLSearchParams(location.search);
 			const override = params.get("apiBase") || window.IFS_API_BASE;
 			if (override && /^https?:\/\//i.test(override)) return override.replace(/\/+$/, "");
-			return "https://api.akimiyabi.com/ifshk";
+			return "";
 		})();
 	}
 
