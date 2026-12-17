@@ -26,8 +26,8 @@ class TelegramMessagesHandlers {
 			if (!events.length) {
 				void methods.sendMessage(chat_info.id, i18n.t(user_info, "error.no_event"), opt);
 				return;
-			} else if (events.length === 1) {
-				const evtObj = events[0]!;
+			} else if (events.length === 1 && events[0]) {
+				const evtObj = events[0];
 				evtObj.noteMessage(chat_info.id, message_info.message_id);
 				const serviceMsg = await methods.sendMessage(chat_info.id, i18n.t(user_info, "success.submitting"), opt);
 				if (serviceMsg.result) evtObj.noteMessage(chat_info.id, serviceMsg.result.message_id);
@@ -90,8 +90,8 @@ class TelegramMessagesHandlers {
 
 			const events = eventsApi.getLeaderEvents(user_info.username ?? "");
 			if (!events.length) return;
-			else if (events.length === 1) {
-				const evtObj = events[0]!;
+			else if (events.length === 1 && events[0]) {
+				const evtObj = events[0];
 				const res = await evtObj.setSheet(message_info.content);
 				if (res.ok) {
 					eventsApi.scheduleSave();

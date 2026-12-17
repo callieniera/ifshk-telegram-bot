@@ -80,7 +80,8 @@ class DBUtils {
 					} else {
 						let node: JsonRecord = root;
 						for (let i = 0; i < segments.length - 1; i++) {
-							const seg = segments[i]!;
+							const seg = segments[i];
+							if (seg === undefined) continue;
 							const next = node[seg];
 							if (!isPlainObject(next)) {
 								const created: JsonRecord = {};
@@ -90,16 +91,18 @@ class DBUtils {
 								node = next;
 							}
 						}
-						const last = segments[segments.length - 1]!;
-						if (override !== false) {
-							node[last] = value;
-						} else if (node[last] === undefined) {
-							node[last] = value;
-						} else if (isPlainObject(node[last]) && isPlainObject(value)) {
-							node[last] = Object.assign({}, node[last], value);
+						const last = segments.at(-1);
+						if (last !== undefined) {
+							if (override !== false) {
+								node[last] = value;
+							} else if (node[last] === undefined) {
+								node[last] = value;
+							} else if (isPlainObject(node[last]) && isPlainObject(value)) {
+								node[last] = Object.assign({}, node[last], value);
+							}
+							this.#writeRoot(root);
+							result = node[last];
 						}
-						this.#writeRoot(root);
-						result = node[last];
 					}
 					_sharedDB.exec("COMMIT");
 				} catch (txErr) {
@@ -127,7 +130,8 @@ class DBUtils {
 						let node: JsonRecord = root;
 						let abort = false;
 						for (let i = 0; i < segments.length - 1; i++) {
-							const seg = segments[i]!;
+							const seg = segments[i];
+							if (seg === undefined) continue;
 							const next = node[seg];
 							if (!isPlainObject(next)) {
 								abort = true;
@@ -135,8 +139,8 @@ class DBUtils {
 							}
 							node = next;
 						}
-						if (!abort) {
-							const last = segments[segments.length - 1]!;
+						const last = segments.at(-1);
+						if (!abort && last !== undefined) {
 							delete node[last];
 							this.#writeRoot(root);
 						}

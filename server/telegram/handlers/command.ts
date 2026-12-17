@@ -23,7 +23,7 @@ class TelegramCommandHandlers {
 			case "checkin": {
 				if (!value) return false;
 				const match = value.match(/^(\d+)-(.+)$/);
-				if (!match || !match[1] || !match[2]) return false;
+				if (!match?.[1] || !match[2]) return false;
 				const eventID = Number(match[1]);
 				const agentName = decodeURIComponent(match[2]);
 				setImmediate(async () => {
@@ -116,7 +116,7 @@ class TelegramCommandHandlers {
 					return;
 				}
 				const match = details.timezone.match(/([+-])(\d+)/);
-				const formattedOffset = match && match[1] && match[2] ? `${match[1]}${match[2].padStart(2, "0")}:00` : "+00:00";
+				const formattedOffset = match?.[1] && match[2] ? `${match[1]}${match[2].padStart(2, "0")}:00` : "+00:00";
 				const fromTime = Temporal.Instant.fromEpochMilliseconds(details.passcodeStartTime.getTime());
 				const tillTime = Temporal.Instant.fromEpochMilliseconds(
 					details.passcodeEndTime.getTime() + (eventObj.isTest ? 15 * 60 * 1000 : 2 * 60 * 60 * 1000)
@@ -176,7 +176,7 @@ class TelegramCommandHandlers {
 				await eventObj.initSync();
 				const details = eventObj.details;
 				const match = details.timezone.match(/([+-])(\d+)/);
-				const formattedOffset = match && match[1] && match[2] ? `${match[1]}${match[2].padStart(2, "0")}:00` : "+00:00";
+				const formattedOffset = match?.[1] && match[2] ? `${match[1]}${match[2].padStart(2, "0")}:00` : "+00:00";
 				const fromTime = Temporal.Instant.fromEpochMilliseconds(details.passcodeStartTime.getTime());
 				const tillTime = Temporal.Instant.fromEpochMilliseconds(
 					details.passcodeEndTime.getTime() + (eventObj.isTest ? 15 * 60 * 1000 : 2 * 60 * 60 * 1000)
@@ -239,8 +239,8 @@ class TelegramCommandHandlers {
 							now < evtObj.details.passcodeEndTime
 					);
 				if (!events.length) return;
-				else if (events.length === 1) {
-					const evtObj = events[0]!;
+				else if (events.length === 1 && events[0]) {
+					const evtObj = events[0];
 					evtObj.noteMessage(chat_info.id, message_info.message_id);
 					evtObj.passcode = content;
 					const passcodeRes = await methods.sendMessage(

@@ -97,10 +97,11 @@ database writes and cancels scheduled timers.
 ## Development & Verification
 
 ```bash
+npm run lint        # Lint server/, web/, functions/, and tests/ with Biome
 npm run typecheck   # Type-check server/, tests/, web/, and functions/
 npm run build:web   # Bundle & minify web/app.ts -> src/app.min.js
 npm test            # Run node --test tests/*.test.ts
-npm run verify      # Run typecheck, build:web, test, and syntax-check src/app.min.js
+npm run verify      # Run lint, typecheck, build:web, test, and syntax-check src/app.min.js
 ```
 
 ## Project structure

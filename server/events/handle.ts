@@ -103,7 +103,7 @@ class EventHandlers implements EventHandlerLike {
 			const testUsername = typeof this.#opt.isTest === "object" && this.#opt.isTest.username ? this.#opt.isTest.username : "";
 			this.#details = {
 				eventDateTime: now,
-				title: "Test " + now.toLocaleString(),
+				title: `Test ${now.toLocaleString()}`,
 				timezone: "UTC+8",
 				passcodeStartTime: now,
 				mediaEndTime: new Date(now.getTime() + 15 * 60 * 1000),
@@ -122,7 +122,7 @@ class EventHandlers implements EventHandlerLike {
 			await this.#retrieveEventData();
 		}
 		if (Array.isArray(this.#inited)) {
-			this.#inited.forEach((r) => r(true));
+			for (const r of this.#inited) r(true);
 		}
 		this.#inited = true;
 	}
@@ -174,7 +174,7 @@ class EventHandlers implements EventHandlerLike {
 		details.find("span.info").each((_i, el) => {
 			const text = $(el).text();
 			const match = text.match(/document\.write\(jQuery\.format\.prettyDate\('([^']+)'\)\);/);
-			if (match && match[1]) {
+			if (match?.[1]) {
 				const dateString = match[1];
 				const dateObj = new Date(dateString);
 				eventDateTime = new Date(dateObj.getTime() - (dateObj.getTime() % (24 * 60 * 60 * 1000)) + dateObj.getTimezoneOffset() * 60 * 1000);
@@ -329,13 +329,13 @@ class EventHandlers implements EventHandlerLike {
 				return i18n.t(user_info, "error.missing_field", { field: key });
 			}
 		}
-		const agentName = String(values["AgentName"]);
-		const agentFaction = String(values["AgentFaction"]);
+		const agentName = String(values.AgentName);
+		const agentFaction = String(values.AgentFaction);
 		const dateStr = String(values["Date(yyyy-mm-dd)"]);
 		const timeStr = String(values["Time(hh:mm:ss)"]);
 		if (!this.#isStatFresh(dateStr, timeStr)) return i18n.t(user_info, "error.stat_stale");
-		const level = Number(values["Level"]);
-		const lifetimeAP = Number(values["LifetimeAP"]);
+		const level = Number(values.Level);
+		const lifetimeAP = Number(values.LifetimeAP);
 		const subStat = Number(values[subStatName]);
 		const release = await this.handleQueue();
 		try {
@@ -719,7 +719,6 @@ class EventHandlers implements EventHandlerLike {
 				if (seen.notMeeting.has(id)) continue;
 				seen.notMeeting.add(id);
 				notMeeting.push({ id, agentName });
-				continue;
 			}
 		}
 		return { noEndStat, notMeeting };
@@ -729,7 +728,7 @@ class EventHandlers implements EventHandlerLike {
 		const timezone = this.#details?.timezone;
 		if (!timezone) return false;
 		const m = String(timezone).match(/([+-])(\d+)/);
-		if (!m || !m[1] || !m[2]) return false;
+		if (!m?.[1] || !m[2]) return false;
 		const offset = m[1] === "+" ? -Number(m[2]) : Number(m[2]);
 		const parts = String(dateStr).split("-").map(Number);
 		if (parts.length < 3) return false;
@@ -957,7 +956,7 @@ export function parseStatBlock(string: string, knownKeys: string[] = DEFAULT_STA
 			}
 		}
 	}
-	if (output["TimeSpan"] !== "ALLTIME") return { ok: false, error: "Wrong_Value_Type" };
+	if (output.TimeSpan !== "ALLTIME") return { ok: false, error: "Wrong_Value_Type" };
 	return { ok: true, values: output };
 }
 

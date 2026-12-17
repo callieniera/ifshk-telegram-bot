@@ -95,12 +95,12 @@ test("parseStatBlock parses valid tab-separated Ingress stat blocks and rejects 
 	const parsed = parseStatBlock(tabInput);
 	assert.equal(parsed.ok, true);
 	if (parsed.ok) {
-		assert.equal(parsed.values["TimeSpan"], "ALLTIME");
-		assert.equal(parsed.values["AgentName"], "TestAgent");
-		assert.equal(parsed.values["AgentFaction"], "Enlightened");
-		assert.equal(parsed.values["Level"], 16);
-		assert.equal(parsed.values["LifetimeAP"], 40000000);
-		assert.equal(parsed.values["DistanceWalked"], 1234);
+		assert.equal(parsed.values.TimeSpan, "ALLTIME");
+		assert.equal(parsed.values.AgentName, "TestAgent");
+		assert.equal(parsed.values.AgentFaction, "Enlightened");
+		assert.equal(parsed.values.Level, 16);
+		assert.equal(parsed.values.LifetimeAP, 40000000);
+		assert.equal(parsed.values.DistanceWalked, 1234);
 	}
 
 	const wrongSpan = [

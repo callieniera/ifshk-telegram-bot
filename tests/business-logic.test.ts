@@ -1,7 +1,7 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import EventHandlers, { parseStatBlock } from "../server/events/handle.ts";
@@ -198,7 +198,8 @@ function installSheetsFetchStub(state: MockSheetState): () => void {
 			for (let rOffset = 0; rOffset < incoming.length; rOffset++) {
 				const targetRowIdx = parsed.startRow + rOffset;
 				while (state.rows.length <= targetRowIdx) state.rows.push([]);
-				const targetRow = state.rows[targetRowIdx]!;
+				const targetRow = state.rows[targetRowIdx];
+				if (!targetRow) continue;
 				const incomingRow = incoming[rOffset] ?? [];
 				for (let cOffset = 0; cOffset < incomingRow.length; cOffset++) {
 					const val = incomingRow[cOffset];
@@ -321,13 +322,13 @@ test("parseStatBlock handles tab-separated edge cases, extra columns, malformed 
 	const res1 = parseStatBlock(valid, knownKeys);
 	assert.equal(res1.ok, true);
 	if (res1.ok) {
-		assert.equal(res1.values["TimeSpan"], "ALLTIME");
-		assert.equal(res1.values["AgentName"], "BlueAgent");
-		assert.equal(res1.values["AgentFaction"], "Resistance");
-		assert.equal(res1.values["Level"], 12);
-		assert.equal(res1.values["LifetimeAP"], 12345678);
-		assert.equal(res1.values["DistanceWalked"], 456);
-		assert.equal(res1.values["CustomStat"], 789);
+		assert.equal(res1.values.TimeSpan, "ALLTIME");
+		assert.equal(res1.values.AgentName, "BlueAgent");
+		assert.equal(res1.values.AgentFaction, "Resistance");
+		assert.equal(res1.values.Level, 12);
+		assert.equal(res1.values.LifetimeAP, 12345678);
+		assert.equal(res1.values.DistanceWalked, 456);
+		assert.equal(res1.values.CustomStat, 789);
 	}
 	assert.ok(knownKeys.includes("Custom Stat"), "Expected unknown header to be registered into knownKeys");
 
@@ -339,9 +340,9 @@ test("parseStatBlock handles tab-separated edge cases, extra columns, malformed 
 	const resMalformed = parseStatBlock(malformedNum);
 	assert.equal(resMalformed.ok, true);
 	if (resMalformed.ok) {
-		assert.equal(resMalformed.values["AgentName"], "AlphaAgent");
-		assert.equal(resMalformed.values["Level"], "XVI");
-		assert.equal(resMalformed.values["LifetimeAP"], "40,000,000");
+		assert.equal(resMalformed.values.AgentName, "AlphaAgent");
+		assert.equal(resMalformed.values.Level, "XVI");
+		assert.equal(resMalformed.values.LifetimeAP, "40,000,000");
 	}
 
 	// Missing column in values row -> Invalid
@@ -366,7 +367,7 @@ test("parseStatBlock handles tab-separated edge cases, extra columns, malformed 
 	const resTrailing = parseStatBlock(trailingTabs);
 	assert.equal(resTrailing.ok, true);
 	if (resTrailing.ok) {
-		assert.equal(resTrailing.values["AgentName"], "AgentX");
+		assert.equal(resTrailing.values.AgentName, "AgentX");
 	}
 
 	// Space-separated fallback stops at DistanceWalked
@@ -377,12 +378,12 @@ test("parseStatBlock handles tab-separated edge cases, extra columns, malformed 
 	const resSpace = parseStatBlock(spaceInput);
 	assert.equal(resSpace.ok, true);
 	if (resSpace.ok) {
-		assert.equal(resSpace.values["AgentName"], "SpaceAgent");
-		assert.equal(resSpace.values["AgentFaction"], "Enlightened");
-		assert.equal(resSpace.values["Level"], 15);
-		assert.equal(resSpace.values["LifetimeAP"], 25000000);
-		assert.equal(resSpace.values["DistanceWalked"], 321);
-		assert.equal(resSpace.values["Extra"], undefined);
+		assert.equal(resSpace.values.AgentName, "SpaceAgent");
+		assert.equal(resSpace.values.AgentFaction, "Enlightened");
+		assert.equal(resSpace.values.Level, 15);
+		assert.equal(resSpace.values.LifetimeAP, 25000000);
+		assert.equal(resSpace.values.DistanceWalked, 321);
+		assert.equal(resSpace.values.Extra, undefined);
 	}
 
 	// Space-separated single line -> Invalid

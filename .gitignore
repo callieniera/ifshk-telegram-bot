@@ -11,6 +11,8 @@ database/
 backup/
 
 .*
+!.github/
+!.github/**
 keys.json
 token.json
 settings.json

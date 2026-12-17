@@ -42,7 +42,7 @@ class EventApp implements EventAppLike {
 			}
 		}
 		if (Array.isArray(this.#inited)) {
-			this.#inited.forEach((r) => r(true));
+			for (const r of this.#inited) r(true);
 		}
 		this.#inited = true;
 	}
@@ -83,7 +83,7 @@ class EventApp implements EventAppLike {
 	}
 
 	noteLeaderSight(user_info: UserInfo | null | undefined): void {
-		if (!user_info || !user_info.id) return;
+		if (!user_info?.id) return;
 		const uname = String(user_info.username || "").toLocaleLowerCase();
 		if (!uname) return;
 		for (const eventObj of this.#events.values()) {
@@ -146,7 +146,7 @@ class EventApp implements EventAppLike {
 		this.destroyEvent(eventID);
 		if (!details) return;
 		for (const leader of [details.leaderEnl, details.leaderRes]) {
-			if (!leader || !leader.id) continue;
+			if (!leader?.id) continue;
 			try {
 				const text = i18n.translate(i18n.resolveLocale(eventObj.getLanguageCode(leader.id)), "event.ended", { title: details.title });
 				await this.#instances.telegram?.methods?.sendMessage(leader.id, text);

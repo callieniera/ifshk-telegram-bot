@@ -72,7 +72,7 @@ class I18n implements I18nLike {
 	// Deep-lookup a dotted/nested key (e.g. "error.event_not_found").
 	#lookup(tree: LocaleTree | undefined, key: string): unknown {
 		if (!tree) return undefined;
-		if (Object.prototype.hasOwnProperty.call(tree, key)) return tree[key];
+		if (Object.hasOwn(tree, key)) return tree[key];
 		const segments = key.split(".");
 		let node: unknown = tree;
 		for (const seg of segments) {
@@ -93,7 +93,7 @@ class I18n implements I18nLike {
 		}
 		if (typeof value !== "string") return String(value);
 		return value.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (match, name: string) =>
-			Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined ? String(vars[name]) : match
+			Object.hasOwn(vars, name) && vars[name] !== undefined ? String(vars[name]) : match
 		);
 	}
 

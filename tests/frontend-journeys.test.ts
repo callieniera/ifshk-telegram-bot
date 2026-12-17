@@ -89,7 +89,7 @@ async function flushAsync(turns = 6): Promise<void> {
 
 function setGlobalProperty(name: string, value: unknown): () => void {
 	const target = globalThis as Record<string, unknown>;
-	const hadOwn = Object.prototype.hasOwnProperty.call(target, name);
+	const hadOwn = Object.hasOwn(target, name);
 	const prevDescriptor = Object.getOwnPropertyDescriptor(target, name);
 	Object.defineProperty(target, name, {
 		value,
@@ -404,8 +404,9 @@ test("2. Multi-event selector, event switching, and invalid event fallback", asy
 				};
 			}
 			const match = /^\/api\/events\/([^/]+)\/status$/.exec(url);
-			if (match?.[1] && statusByEvent[match[1]]) {
-				return statusByEvent[match[1]]!;
+			const matchedStatus = match?.[1] ? statusByEvent[match[1]] : undefined;
+			if (matchedStatus) {
+				return matchedStatus;
 			}
 			return { ok: false, status: 404, json: { ok: false, error: "not_found" } };
 		},
@@ -421,7 +422,7 @@ test("2. Multi-event selector, event switching, and invalid event fallback", asy
 	assert.equal(choices[1]?.textContent, "活動 202");
 
 	// Pick first event (Enlightened, not checked in -> QR button + 5s polling timer)
-	choices[0]!.click();
+	choices[0]?.click();
 	await flushAsync();
 	assert.equal(env.document.querySelector(".screen-title")?.textContent, "IFS Central");
 	assert.ok(env.document.body.classList.contains("faction-enlightened"));

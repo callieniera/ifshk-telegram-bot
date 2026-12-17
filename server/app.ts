@@ -10,20 +10,26 @@ import type { AppConfig, AppInstances, OnCloseHandler } from "./types.ts";
 
 const { GoogleServiceAccountAuth } = classes;
 
+function requireEnv(key: string): string {
+	const value = process.env[key];
+	if (!value) throw new ReferenceError(`Missing critical environment variable: ${key}`);
+	return value;
+}
+
 function loadConfig(): AppConfig {
-	const requiredEnv = ["PORT", "TG_BOT_TOKEN", "SERVERURL", "GOOGLE_SERVICE_ACCOUNT_JSON"] as const;
-	for (const key of requiredEnv) {
-		if (!process.env[key]) throw new ReferenceError(`Missing critical environment variable: ${key}`);
-	}
-	const port = Number(process.env.PORT);
+	const portRaw = requireEnv("PORT");
+	const tgBotToken = requireEnv("TG_BOT_TOKEN");
+	const url = requireEnv("SERVERURL");
+	const googleServiceAccountJson = requireEnv("GOOGLE_SERVICE_ACCOUNT_JSON");
+	const port = Number(portRaw);
 	if (!Number.isInteger(port) || port <= 0) {
-		throw new RangeError(`Invalid PORT environment variable: ${process.env.PORT}`);
+		throw new RangeError(`Invalid PORT environment variable: ${portRaw}`);
 	}
 	return {
 		port,
-		url: process.env.SERVERURL!,
-		tgBotToken: process.env.TG_BOT_TOKEN!,
-		googleServiceAccountJson: process.env.GOOGLE_SERVICE_ACCOUNT_JSON!,
+		url,
+		tgBotToken,
+		googleServiceAccountJson,
 	};
 }
 

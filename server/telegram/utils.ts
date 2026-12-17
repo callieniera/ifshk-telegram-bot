@@ -24,7 +24,7 @@ class TelegramUtils {
 		if (json.callback_query) {
 			return { ...json, type: "callback_query" };
 		}
-		if (json.message && json.message.text) {
+		if (json.message?.text) {
 			if (json.message.entities && json.message.entities[0]?.type === "bot_command") {
 				return { ...json, type: "command" };
 			}

@@ -62,7 +62,7 @@ class TelegramApp implements TelegramAppLike {
 				void this.methods.setMyName(process.env.BOT_NAME_FOR_TEST);
 			}
 			if (Array.isArray(this.#inited)) {
-				this.#inited.forEach((fn) => fn(true));
+				for (const fn of this.#inited) fn(true);
 			}
 			this.#inited = true;
 		} else {

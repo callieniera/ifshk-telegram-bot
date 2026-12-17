@@ -311,7 +311,8 @@ test("b) End-to-end session persistence through Pages Function against real HTTP
 
 		const firstCookies = getSetCookies(firstSubmit.headers);
 		assert.equal(firstCookies.length, 1, "Expected exactly one Set-Cookie header on first submit");
-		const ifsCookieHeader = firstCookies[0]!;
+		const ifsCookieHeader = firstCookies[0];
+		assert.ok(ifsCookieHeader, "Expected Set-Cookie header on first submit");
 		assert.match(ifsCookieHeader, /^ifs_token=/);
 		assert.match(ifsCookieHeader, /HttpOnly/i);
 		assert.match(ifsCookieHeader, /Secure/i);

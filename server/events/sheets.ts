@@ -55,7 +55,7 @@ async function sheetsRequest(
 		const status = res.status;
 		// Retry transient failures (rate-limit / server errors)
 		if ((status === 429 || status >= 500) && attempt < 3) {
-			const delay = Math.min(500 * Math.pow(2, attempt), 8000);
+			const delay = Math.min(500 * 2 ** attempt, 8000);
 			await new Promise((r) => setTimeout(r, delay));
 			return sheetsRequest(method, url, token, body, attempt + 1);
 		}

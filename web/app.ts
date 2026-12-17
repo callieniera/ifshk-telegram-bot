@@ -190,7 +190,10 @@ class App {
 
 	renderSubmit(event: EventItem): void {
 		const eventId = event?.id;
-		if (eventId == null) return this.renderOperationalError("活動資訊錯誤", "請稍後再試", true);
+		if (eventId == null) {
+			this.renderOperationalError("活動資訊錯誤", "請稍後再試", true);
+			return;
+		}
 		this.clearStatusTimers();
 		this.closeQR();
 		document.body.innerHTML =
