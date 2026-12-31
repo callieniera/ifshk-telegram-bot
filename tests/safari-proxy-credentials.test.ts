@@ -151,15 +151,28 @@ async function loadFrontendModule(
 		fetch: g.fetch,
 	};
 
+	const makeElement = () => ({
+		className: "",
+		id: "",
+		textContent: "",
+		dataset: {} as Record<string, string>,
+		setAttribute() {},
+		addEventListener() {},
+		append() {},
+		appendChild() {},
+		replaceChildren() {},
+	});
 	const mockBody = {
 		innerHTML: "",
 		classList: { remove() {}, add() {} },
 		appendChild() {},
+		replaceChildren() {},
 	};
 	const mockDocument = {
 		body: mockBody,
 		visibilityState: "visible",
 		addEventListener() {},
+		createElement: makeElement,
 		querySelector() {
 			return null;
 		},
@@ -412,7 +425,7 @@ test("c) Failed POST /api/events/1/submit (400) does NOT set Set-Cookie, and def
 	}
 });
 
-test("d) web/app.ts and src/app.min.js default API_BASE to '' while preserving ?apiBase and window.IFS_API_BASE overrides", async () => {
+test("d) web/app.ts and src/app.min.js default API_BASE to '', ignore ?apiBase=, and preserve window.IFS_API_BASE", async () => {
 	for (const relPath of ["web/app.ts", "src/app.min.js"]) {
 		// Default -> "" (same-origin /api/...)
 		const defaultRun = await loadFrontendModule(relPath);
@@ -426,11 +439,11 @@ test("d) web/app.ts and src/app.min.js default API_BASE to '' while preserving ?
 			`${relPath}: expected /api/events same-origin fetch with credentials: "include"`
 		);
 
-		// Query string override ?apiBase=https://...
+		// Untrusted query string override ?apiBase=https://... must be ignored
 		const queryRun = await loadFrontendModule(relPath, {
 			search: "?apiBase=https://custom.example.com/prefix///",
 		});
-		assert.equal(queryRun.app.api.API_BASE, "https://custom.example.com/prefix", `${relPath}: expected ?apiBase override`);
+		assert.equal(queryRun.app.api.API_BASE, "", `${relPath}: expected untrusted ?apiBase override to be ignored`);
 
 		// Global override window.IFS_API_BASE
 		const windowRun = await loadFrontendModule(relPath, {

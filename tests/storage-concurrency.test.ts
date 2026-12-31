@@ -1,8 +1,9 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CacheDBUtils, DBUtils } from "../server/helpers/classes/storage.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -166,4 +167,39 @@ test("CacheDBUtils isolates keys per ID and supports has/add/get/remove/getAll",
 	assert.equal(cache.remove(1, "a"), true);
 	assert.equal(cache.has(1, "a"), false);
 	assert.equal(cache.getAll(1)?.size, 1);
+});
+
+test("storage module handles concurrent multi-process initialization without SQLite lock errors", async () => {
+	const table = nextTableName("multiproc_init");
+	const storageModuleUrl = pathToFileURL(resolve(__dirname, "../server/helpers/classes/storage.ts")).href;
+	const workerScript = `
+		import { DBUtils } from ${JSON.stringify(storageModuleUrl)};
+		const db = new DBUtils(${JSON.stringify(table)});
+		const val = await db.get("");
+		if (val === null) {
+			throw new Error("Expected initialized root object");
+		}
+	`;
+
+	const workerCount = 8;
+	const results = await Promise.all(
+		Array.from({ length: workerCount }, () =>
+			new Promise<{ code: number | null; stderr: string }>((resolveWorker) => {
+				const child = spawn(process.execPath, ["--input-type=module", "-e", workerScript], {
+					stdio: ["ignore", "ignore", "pipe"],
+				});
+				let stderr = "";
+				child.stderr.on("data", (chunk: Buffer) => {
+					stderr += chunk.toString("utf8");
+				});
+				child.on("close", (code) => {
+					resolveWorker({ code, stderr });
+				});
+			})
+		)
+	);
+
+	for (const [idx, result] of results.entries()) {
+		assert.equal(result.code, 0, `Worker ${idx} failed (exit ${result.code}): ${result.stderr}`);
+	}
 });
