@@ -1,4 +1,5 @@
 import type { AppInstances, UserInfo } from "../../types.ts";
+import { escapeHtml } from "../methods.ts";
 import type { TelegramChat, TelegramInlineKeyboardButton, TelegramMessageInfo, TelegramSendOptions } from "../types.ts";
 
 class TelegramMessagesHandlers {
@@ -95,14 +96,20 @@ class TelegramMessagesHandlers {
 				const res = await evtObj.setSheet(message_info.content);
 				if (res.ok) {
 					eventsApi.scheduleSave();
-					void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.sheet_set", { title: evtObj.details.title }), opt);
+					void methods.sendMessage(
+						chat_info.id,
+						i18n.t(user_info, "success.sheet_set", { title: escapeHtml(evtObj.details.title) }),
+						opt
+					);
 				} else {
 					const error =
 						res.error === "SHEET_ACCESS_DENIED"
 							? i18n.t(user_info, "error.sq_access")
 							: res.error === "SHEET_NOT_FOUND"
 								? i18n.t(user_info, "error.sq_notfound")
-								: i18n.t(user_info, "error.sq_generic", { error: res.error || i18n.t(user_info, "error.submit_internal") });
+								: i18n.t(user_info, "error.sq_generic", {
+										error: escapeHtml(res.error || i18n.t(user_info, "error.submit_internal")),
+									});
 					void methods.sendMessage(chat_info.id, error, opt);
 				}
 				return;

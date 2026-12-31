@@ -1,4 +1,5 @@
 import type { AppInstances, UserInfo } from "../../types.ts";
+import { escapeHtml } from "../methods.ts";
 import type { TelegramCallbackInfo, TelegramChat, TelegramSendOptions } from "../types.ts";
 
 class TelegramCallbackqueryHandlers {
@@ -121,7 +122,7 @@ class TelegramCallbackqueryHandlers {
 				await methods.editMessageText(
 					chat_info.id,
 					callback_info.message_info.message_id,
-					i18n.t(user_info, "success.sheet_set", { title: evtObj.details.title }),
+					i18n.t(user_info, "success.sheet_set", { title: escapeHtml(evtObj.details.title) }),
 					opt
 				);
 			} else {
@@ -130,7 +131,9 @@ class TelegramCallbackqueryHandlers {
 						? i18n.t(user_info, "error.sq_access")
 						: res.error === "SHEET_NOT_FOUND"
 							? i18n.t(user_info, "error.sq_notfound")
-							: i18n.t(user_info, "error.sq_generic", { error: res.error || i18n.t(user_info, "error.submit_internal") });
+							: i18n.t(user_info, "error.sq_generic", {
+									error: escapeHtml(res.error || i18n.t(user_info, "error.submit_internal")),
+								});
 				await methods.editMessageText(chat_info.id, callback_info.message_info.message_id, error, opt);
 			}
 		});
@@ -185,7 +188,7 @@ class TelegramCallbackqueryHandlers {
 			await methods.editMessageText(
 				chat_info.id,
 				callback_info.message_info.message_id,
-				i18n.t(user_info, "success.passcode_set", { passcode })
+				i18n.t(user_info, "success.passcode_set", { passcode: escapeHtml(passcode) })
 			);
 		});
 		return false;
