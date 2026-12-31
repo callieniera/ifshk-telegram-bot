@@ -261,35 +261,64 @@ test("a) Pages Function proxies /api/* to upstream HTTPApps, rewrites cookies, a
 		assert.equal(eventsJson.events.length, 1);
 		assert.equal(eventsJson.events[0]?.id, 1);
 
-		// Upstream legacy cookie rewriting + header forwarding + Cloudflare header stripping
-		const rewriteRes = await onRequest({
+		// Unlisted route must be blocked with 404 by the proxy allowlist
+		const unlistedRes = await onRequest({
 			request: new Request("https://ifshk-checkin-helper.pages.dev/api/test-cookie-rewrite?foo=bar", {
 				method: "GET",
-				headers: {
-					Cookie: "ifs_token=abc",
-					"Accept-Language": "en-US,en;q=0.9",
-					"cf-ray": "12345-HKG",
-				},
 			}),
 			env,
 		});
-		assert.equal(rewriteRes.status, 200);
-		assert.equal(rewriteRes.headers.get("access-control-allow-origin"), null);
-		const rewriteBody = (await rewriteRes.json()) as {
-			receivedCookie: string | null;
-			receivedLang: string | null;
-			receivedCfRay: string | null;
-		};
-		assert.equal(rewriteBody.receivedCookie, "ifs_token=abc");
-		assert.equal(rewriteBody.receivedLang, "en-US,en;q=0.9");
-		assert.equal(rewriteBody.receivedCfRay, null);
+		assert.equal(unlistedRes.status, 404, "Unlisted proxy route must return 404");
 
-		const rewrittenCookies = getSetCookies(rewriteRes.headers);
-		assert.equal(rewrittenCookies.length, 2, "Expected both Set-Cookie headers to be preserved");
-		for (const cookie of rewrittenCookies) {
-			assert.match(cookie, /SameSite=Lax/i);
-			assert.doesNotMatch(cookie, /SameSite=None/i);
-			assert.doesNotMatch(cookie, /Domain=/i);
+		// Upstream legacy cookie rewriting + header forwarding + Cloudflare header stripping on an allowed route
+		const legacyServer = Fastify({ logger: false });
+		legacyServer.get("/api/events", (request, reply) => {
+			reply.header("Access-Control-Allow-Origin", "https://ifshk-checkin-helper.pages.dev");
+			reply.header("set-cookie", [
+				"ifs_token=legacy123; Path=/; HttpOnly; Secure; Max-Age=21600; Domain=api.akimiyabi.com; SameSite=None",
+				"aux_pref=zh-HK; Path=/; Domain=.akimiyabi.com; SameSite=None",
+			]);
+			return reply.code(200).send({
+				ok: true,
+				receivedCookie: request.headers.cookie || null,
+				receivedLang: request.headers["accept-language"] || null,
+				receivedHost: request.headers.host || null,
+				receivedCfRay: request.headers["cf-ray"] || null,
+			});
+		});
+		const legacyAddress = await legacyServer.listen({ port: 0, host: "127.0.0.1" });
+		try {
+			const rewriteRes = await onRequest({
+				request: new Request("https://ifshk-checkin-helper.pages.dev/api/events?foo=bar", {
+					method: "GET",
+					headers: {
+						Cookie: "ifs_token=abc",
+						"Accept-Language": "en-US,en;q=0.9",
+						"cf-ray": "12345-HKG",
+					},
+				}),
+				env: { API_BASE: legacyAddress },
+			});
+			assert.equal(rewriteRes.status, 200);
+			assert.equal(rewriteRes.headers.get("access-control-allow-origin"), null);
+			const rewriteBody = (await rewriteRes.json()) as {
+				receivedCookie: string | null;
+				receivedLang: string | null;
+				receivedCfRay: string | null;
+			};
+			assert.equal(rewriteBody.receivedCookie, "ifs_token=abc");
+			assert.equal(rewriteBody.receivedLang, "en-US,en;q=0.9");
+			assert.equal(rewriteBody.receivedCfRay, null);
+
+			const rewrittenCookies = getSetCookies(rewriteRes.headers);
+			assert.equal(rewrittenCookies.length, 2, "Expected both Set-Cookie headers to be preserved");
+			for (const cookie of rewrittenCookies) {
+				assert.match(cookie, /SameSite=Lax/i);
+				assert.doesNotMatch(cookie, /SameSite=None/i);
+				assert.doesNotMatch(cookie, /Domain=/i);
+			}
+		} finally {
+			await legacyServer.close();
 		}
 	} finally {
 		await server.close();
@@ -452,3 +481,103 @@ test("d) web/app.ts and src/app.min.js default API_BASE to '', ignore ?apiBase=,
 		assert.equal(windowRun.app.api.API_BASE, "https://window.example.com/api", `${relPath}: expected window.IFS_API_BASE override`);
 	}
 });
+
+test("F-015 regression: proxy enforces route/method allowlist, strips forwarding/secret headers, and caps body at 64 KiB", async (t) => {
+	const onRequest = await loadProxyOnRequest();
+	const origFetch = globalThis.fetch;
+	const capturedCalls: Array<{ url: string; headers: Headers }> = [];
+
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+		capturedCalls.push({ url, headers: new Headers(init?.headers) });
+		return Response.json({ ok: true });
+	}) as typeof fetch;
+
+	t.after(() => {
+		globalThis.fetch = origFetch;
+	});
+
+	const env = { API_BASE: "https://upstream.example.com/ifshk" };
+
+	// Encoded dot-segment traversal must be rejected before calling fetch
+	const traversalRes = await onRequest({
+		request: new Request("https://ifshk-checkin-helper.pages.dev/api/%2e%2e/telegram", {
+			method: "GET",
+		}),
+		env,
+	});
+	assert.ok([400, 404].includes(traversalRes.status), `Expected 400 or 404 for encoded traversal, got ${traversalRes.status}`);
+	assert.equal(capturedCalls.length, 0, "Traversal request must not invoke upstream fetch");
+
+	// Disallowed method on allowed path must be rejected before calling fetch
+	const deleteRes = await onRequest({
+		request: new Request("https://ifshk-checkin-helper.pages.dev/api/events", {
+			method: "DELETE",
+		}),
+		env,
+	});
+	assert.equal(deleteRes.status, 405, `Expected 405 for DELETE /api/events, got ${deleteRes.status}`);
+	assert.equal(capturedCalls.length, 0, "Disallowed method must not invoke upstream fetch");
+
+	// Oversized POST body (> 64 KiB) with content-length must return 413 before calling fetch
+	const oversizedBody = "a".repeat(64 * 1024 + 1);
+	const oversizedRes = await onRequest({
+		request: new Request("https://ifshk-checkin-helper.pages.dev/api/events/1/submit", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"Content-Length": String(oversizedBody.length),
+			},
+			body: oversizedBody,
+		}),
+		env,
+	});
+	assert.equal(oversizedRes.status, 413, `Expected 413 for >64 KiB body, got ${oversizedRes.status}`);
+	assert.equal(capturedCalls.length, 0, "Oversized body must not invoke upstream fetch");
+
+	// Oversized streamed POST body (> 64 KiB) without content-length must return 413 before calling fetch
+	const streamedOversized = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new Uint8Array(40 * 1024));
+			controller.enqueue(new Uint8Array(30 * 1024));
+			controller.close();
+		},
+	});
+	const streamedRes = await onRequest({
+		request: new Request("https://ifshk-checkin-helper.pages.dev/api/events/1/submit", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: streamedOversized,
+			// @ts-expect-error Node undici requires duplex for ReadableStream request bodies
+			duplex: "half",
+		}),
+		env,
+	});
+	assert.equal(streamedRes.status, 413, `Expected 413 for >64 KiB streamed body, got ${streamedRes.status}`);
+	assert.equal(capturedCalls.length, 0, "Oversized streamed body must not invoke upstream fetch");
+
+	// Allowed request must strip forwarding and Telegram secret headers
+	const allowedRes = await onRequest({
+		request: new Request("https://ifshk-checkin-helper.pages.dev/api/events", {
+			method: "GET",
+			headers: {
+				"x-forwarded-for": "203.0.113.10",
+				"x-real-ip": "203.0.113.10",
+				forwarded: "for=203.0.113.10",
+				"x-telegram-bot-api-secret-token": "should-be-stripped",
+				"Accept-Language": "en",
+			},
+		}),
+		env,
+	});
+	assert.equal(allowedRes.status, 200);
+	assert.equal(capturedCalls.length, 1);
+	const forwarded = capturedCalls[0]?.headers;
+	assert.ok(forwarded);
+	assert.equal(forwarded.get("x-forwarded-for"), null);
+	assert.equal(forwarded.get("x-real-ip"), null);
+	assert.equal(forwarded.get("forwarded"), null);
+	assert.equal(forwarded.get("x-telegram-bot-api-secret-token"), null);
+	assert.equal(forwarded.get("accept-language"), "en");
+});
+

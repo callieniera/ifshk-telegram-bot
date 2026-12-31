@@ -63,8 +63,7 @@ class HTTPPostHandler {
 			return reply.code(400).send({ ok: false, error });
 		} catch (err) {
 			console.error(err);
-			const msg = err instanceof Error && err.message ? err.message : "Internal_Server_Error";
-			return reply.code(500).send({ ok: false, error: msg });
+			return reply.code(500).send({ ok: false, error: "Internal_Server_Error" });
 		}
 	}
 

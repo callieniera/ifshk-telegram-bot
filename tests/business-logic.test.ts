@@ -330,7 +330,7 @@ test("parseStatBlock handles tab-separated edge cases, extra columns, malformed 
 		assert.equal(res1.values.DistanceWalked, 456);
 		assert.equal(res1.values.CustomStat, 789);
 	}
-	assert.ok(knownKeys.includes("Custom Stat"), "Expected unknown header to be registered into knownKeys");
+	assert.equal(knownKeys.includes("Custom Stat"), false, "Unknown header must not mutate knownKeys");
 
 	// Malformed numeric values (e.g. comma-formatted or alphabetic) stay normalized strings rather than NaN
 	const malformedNum = [
@@ -746,3 +746,53 @@ test("EventApp lifecycle: creation, lookup, current-event filtering, leader sigh
 		"Expected destroyEvent to call deleteMessages for tracked messages"
 	);
 });
+
+test("F-016 regression: parseStatBlock does not mutate knownKeys and uses null-prototype output", () => {
+	const knownKeys = ["Time Span", "Agent Name", "Agent Faction", "Level", "Lifetime AP", "Distance Walked"];
+	const snapshot = [...knownKeys];
+
+	for (let i = 0; i < 50; i++) {
+		const bogusHeader = `Bogus Header ${i}`;
+		const payload = `Time Span\t${bogusHeader}\nALL TIME\t${i}`;
+		const res = parseStatBlock(payload, knownKeys);
+		assert.equal(res.ok, true);
+		if (res.ok) {
+			assert.equal(Object.getPrototypeOf(res.values), null, "Expected parsed values to have null prototype");
+		}
+	}
+
+	assert.deepEqual(knownKeys, snapshot, "knownKeys must not be mutated by untrusted stat submissions");
+});
+
+test("F-016 regression: handleQueue serializes 10 concurrent tasks with max active concurrency === 1", async (t) => {
+	const { instances } = createTestInstances();
+	t.after(async () => {
+		await instances.server.close();
+	});
+
+	const evt = new EventHandlers(instances, {
+		eventID: 99,
+		isTest: { username: "mutexlead" },
+	});
+	await evt.initSync();
+
+	let active = 0;
+	let maxActive = 0;
+
+	const tasks = Array.from({ length: 10 }, async (_, idx) => {
+		const release = await evt.handleQueue();
+		try {
+			active++;
+			if (active > maxActive) maxActive = active;
+			// Yield across macrotasks and microtasks to expose race windows
+			await new Promise((resolve) => setTimeout(resolve, idx % 2 === 0 ? 5 : 1));
+		} finally {
+			active--;
+			release();
+		}
+	});
+
+	await Promise.all(tasks);
+	assert.equal(maxActive, 1, `Expected max active concurrency to be 1, got ${maxActive}`);
+});
+
