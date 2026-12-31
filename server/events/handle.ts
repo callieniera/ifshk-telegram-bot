@@ -64,8 +64,7 @@ class EventHandlers implements EventHandlerLike {
 
 	#inited: Array<(value: boolean) => void> | true = [];
 	#details: EventDetails | undefined;
-	readonly #queue: Array<() => void> = [];
-	#canDoNext: Promise<void> | null = null;
+	#mutexTail: Promise<void> = Promise.resolve();
 	#userMap = new Map<number | string, EventUserRecord>();
 	#sentCheckinQrCode = new Map<string, SentMessageRecord>();
 	#sentPasscode = new Map<string, SentMessageRecord>();
@@ -287,23 +286,13 @@ class EventHandlers implements EventHandlerLike {
 	}
 
 	async handleQueue(): Promise<() => void> {
-		if (this.#canDoNext) await new Promise<void>((resolve) => this.#queue.push(resolve));
-
-		let resolveTask!: () => void;
-		this.#canDoNext = new Promise<void>((resolve) => {
-			const innerPromise = new Promise<void>((resolveInner) => {
-				resolveTask = resolveInner;
-			});
-			void innerPromise.then(() => {
-				if (this.#queue.length) {
-					const [next] = this.#queue.splice(0, 1);
-					if (next) setTimeout(next, 0);
-				}
-				this.#canDoNext = null;
-				resolve();
-			});
+		const previous = this.#mutexTail;
+		let release!: () => void;
+		this.#mutexTail = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-		return resolveTask;
+		await previous;
+		return release;
 	}
 
 	set users(object: Record<string, EventUserRecord | string>) {
@@ -921,17 +910,20 @@ const DEFAULT_STAT_KEYS: string[] = [
 	"Distance Walked",
 ];
 
-export function parseStatBlock(string: string, knownKeys: string[] = DEFAULT_STAT_KEYS): ParseStatResult {
-	const output: ParsedStatValues = {};
+const MAX_STAT_INPUT_BYTES = 64 * 1024;
+const MAX_STAT_COLUMNS = 256;
+
+export function parseStatBlock(string: string, knownKeys: readonly string[] = DEFAULT_STAT_KEYS): ParseStatResult {
+	const output: ParsedStatValues = Object.create(null) as ParsedStatValues;
 	const raw = String(string);
+	if (Buffer.byteLength(raw, "utf-8") > MAX_STAT_INPUT_BYTES) return { ok: false, error: "Invalid" };
 	if (raw.includes("\t")) {
 		const [keyStr = "", valueStr] = raw.split("\n");
 		if (!valueStr) return { ok: false, error: "Invalid" };
 		const keys = keyStr.split("\t").filter((key) => key !== "");
 		const values = valueStr.split("\t").filter((value) => value !== "");
-		if (keys.length !== values.length) return { ok: false, error: "Invalid" };
+		if (keys.length > MAX_STAT_COLUMNS || keys.length !== values.length) return { ok: false, error: "Invalid" };
 		keys.forEach((key, i) => {
-			if (!knownKeys.includes(key)) knownKeys.push(key);
 			const normalizedKey = key.split(" ").join("");
 			const rawVal = values[i] ?? "";
 			const normalizedValue = Number.isNaN(Number(rawVal)) ? rawVal.split(" ").join("") : Number(rawVal);
@@ -939,7 +931,7 @@ export function parseStatBlock(string: string, knownKeys: string[] = DEFAULT_STA
 		});
 	} else {
 		const valueSearch = ["ALL TIME"];
-		const proccessString = (input: string, array: string[]): string => {
+		const proccessString = (input: string, array: readonly string[]): string => {
 			return array.reduce((str, value) => str.replace(value, value.split(" ").join("")), input);
 		};
 		const [keysRaw = "", valuesRaw] = raw.split("\n");

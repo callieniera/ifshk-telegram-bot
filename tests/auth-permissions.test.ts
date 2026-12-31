@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import Fastify from "fastify";
 import HTTPToken from "../server/http/token.ts";
+import HTTPApps from "../server/http/index.ts";
 import TelegramUtils from "../server/telegram/utils.ts";
 import TelegramHandlers from "../server/telegram/handlers/index.ts";
 import TelegramApp from "../server/telegram/index.ts";
@@ -739,4 +740,74 @@ test("F-013 regression: webhook returns 401 on missing/wrong secret and malforme
 		"Expected only stubbed Telegram API calls with zero external network calls"
 	);
 });
+
+test("F-014 regression: expired ifs_token returns 401, malformed cookie returns 401, and valid /status sets no-store and Vary: Cookie", async (t) => {
+	const prevBotToken = process.env.TG_BOT_TOKEN;
+	process.env.TG_BOT_TOKEN = "f014-test-secret";
+	const server = Fastify({ logger: false });
+	t.after(async () => {
+		if (prevBotToken === undefined) delete process.env.TG_BOT_TOKEN;
+		else process.env.TG_BOT_TOKEN = prevBotToken;
+		await server.close();
+	});
+
+	const { evt } = makeFakeEvent({ id: 55, leaderUsername: "eventleader", inPasscodeWindow: true });
+	const instances = {
+		server,
+		events: {
+			getCurrentEvent: () => [evt],
+			getEvent: (id: number | string) => (String(id) === "55" ? evt : null),
+		},
+		i18n: new I18n(),
+	};
+	const http = new HTTPApps(instances);
+	Object.assign(instances, { http });
+
+	const validIssued = http.token.issue("en");
+	const key = crypto.createHash("sha256").update("f014-test-secret").digest();
+	const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+	const sign = (input: string): string => crypto.createHmac("sha256", key).update(input, "utf-8").digest("base64url");
+	const expiredBody = Buffer.from(
+		JSON.stringify({ sub: "expired-user", iat: Date.now() - 21_600_001, lang: "en" })
+	).toString("base64url");
+	const expiredToken = `${header}.${expiredBody}.${sign(`${header}.${expiredBody}`)}`;
+
+	// Expired token (>6h old) -> 401 on /status and /submit
+	const expiredStatusRes = await server.inject({
+		method: "GET",
+		url: "/api/events/55/status",
+		headers: { cookie: `ifs_token=${encodeURIComponent(expiredToken)}` },
+	});
+	assert.equal(expiredStatusRes.statusCode, 401, "Expired token on /status must return 401");
+
+	const expiredSubmitRes = await server.inject({
+		method: "POST",
+		url: "/api/events/55/submit",
+		headers: {
+			"content-type": "application/json",
+			cookie: `ifs_token=${encodeURIComponent(expiredToken)}`,
+		},
+		payload: { stat: "Time Span\tAgent Name\nALL TIME\tAgentA" },
+	});
+	assert.equal(expiredSubmitRes.statusCode, 401, "Expired token on /submit must return 401");
+
+	// Malformed percent-encoding in Cookie header -> 401 (not 500)
+	const malformedCookieStatusRes = await server.inject({
+		method: "GET",
+		url: "/api/events/55/status",
+		headers: { cookie: "ifs_token=%ZZ" },
+	});
+	assert.equal(malformedCookieStatusRes.statusCode, 401, "Malformed cookie percent-encoding must return 401, not 500");
+
+	// Valid /status -> 200 with Cache-Control: no-store and Vary: Cookie
+	const validStatusRes = await server.inject({
+		method: "GET",
+		url: "/api/events/55/status",
+		headers: { cookie: `ifs_token=${encodeURIComponent(validIssued.token)}` },
+	});
+	assert.equal(validStatusRes.statusCode, 200);
+	assert.equal(validStatusRes.headers["cache-control"], "no-store");
+	assert.equal(validStatusRes.headers.vary, "Cookie");
+});
+
 

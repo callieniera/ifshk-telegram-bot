@@ -73,6 +73,9 @@ class HTTPToken implements HTTPTokenLike {
 			return null;
 		}
 		if (!isRecord(payload) || typeof payload.sub !== "string" || !payload.sub.length) return null;
+		if (typeof payload.iat !== "number" || !Number.isFinite(payload.iat)) return null;
+		const ageMs = Date.now() - payload.iat;
+		if (ageMs > 21_600_000 || ageMs < -60_000) return null;
 		return {
 			id: payload.sub,
 			languageCode: typeof payload.lang === "string" ? payload.lang : undefined,
@@ -88,7 +91,11 @@ class HTTPToken implements HTTPTokenLike {
 			if (eq === -1) continue;
 			const name = part.slice(0, eq).trim();
 			if (name !== this.#COOKIE_NAME) continue;
-			return decodeURIComponent(part.slice(eq + 1).trim());
+			try {
+				return decodeURIComponent(part.slice(eq + 1).trim());
+			} catch {
+				return null;
+			}
 		}
 		return null;
 	}

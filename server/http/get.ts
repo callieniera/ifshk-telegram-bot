@@ -40,6 +40,8 @@ class HTTPGetHandler {
 	// web client polls this to detect a scan and to show the requirement result.
 	async #Status(request: FastifyRequest<{ Params: StatusParams }>, reply: FastifyReply): Promise<FastifyReply> {
 		if (this.#instances.http) reply.headers(this.#instances.http.headers);
+		reply.header("Cache-Control", "no-store");
+		reply.header("Vary", "Cookie");
 		try {
 			const { eventId } = request.params;
 			const evtObj = this.#instances.events.getEvent(eventId);
@@ -54,8 +56,7 @@ class HTTPGetHandler {
 			return reply.code(200).send({ ok: true, ...status });
 		} catch (e) {
 			console.error(e);
-			const msg = e instanceof Error && e.message ? e.message : "Internal_Server_Error";
-			return reply.code(500).send({ ok: false, error: msg });
+			return reply.code(500).send({ ok: false, error: "Internal_Server_Error" });
 		}
 	}
 }
