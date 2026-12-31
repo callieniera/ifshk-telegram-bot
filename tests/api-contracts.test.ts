@@ -481,23 +481,23 @@ test("TelegramApp webhook endpoint POST /telegram enforces secret token and disp
 		},
 	};
 
-	// Missing secret token -> 200 empty body (ignored)
+	// Missing secret token -> 401 empty body (rejected)
 	const missingSecretRes = await server.inject({
 		method: "POST",
 		url: "/telegram",
 		payload: callbackUpdate,
 	});
-	assert.equal(missingSecretRes.statusCode, 200);
+	assert.equal(missingSecretRes.statusCode, 401);
 	assert.equal(missingSecretRes.body, "");
 
-	// Wrong secret token -> 200 empty body (ignored)
+	// Wrong secret token -> 401 empty body (rejected)
 	const wrongSecretRes = await server.inject({
 		method: "POST",
 		url: "/telegram",
 		headers: { "x-telegram-bot-api-secret-token": "wrong-secret" },
 		payload: callbackUpdate,
 	});
-	assert.equal(wrongSecretRes.statusCode, 200);
+	assert.equal(wrongSecretRes.statusCode, 401);
 	assert.equal(wrongSecretRes.body, "");
 
 	// Valid secret token + callback_query("close") -> 200 with answerCallbackQuery response

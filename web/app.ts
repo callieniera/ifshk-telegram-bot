@@ -45,8 +45,7 @@ class API {
 	readonly API_BASE: string;
 
 	constructor() {
-		const params = new URLSearchParams(location.search);
-		const override = params.get("apiBase") || window.IFS_API_BASE;
+		const override = window.IFS_API_BASE;
 		this.API_BASE = override && /^https?:\/\//i.test(override) ? override.replace(/\/+$/, "") : "";
 	}
 
@@ -147,11 +146,21 @@ class App {
 	}
 
 	renderLoading(): void {
-		document.body.innerHTML =
-			`<div class="screen" role="status" aria-live="polite">` +
-			`<div class="spinner" aria-hidden="true"></div>` +
-			`<h1 class="screen-title">請稍候...</h1>` +
-			`</div>`;
+		const screen = document.createElement("div");
+		screen.className = "screen";
+		screen.setAttribute("role", "status");
+		screen.setAttribute("aria-live", "polite");
+
+		const spinner = document.createElement("div");
+		spinner.className = "spinner";
+		spinner.setAttribute("aria-hidden", "true");
+
+		const title = document.createElement("h1");
+		title.className = "screen-title";
+		title.textContent = "請稍候...";
+
+		screen.append(spinner, title);
+		document.body.replaceChildren(screen);
 	}
 
 	async getEventsAndRender(): Promise<void> {
@@ -160,32 +169,56 @@ class App {
 		if (!list.length) return this.renderOperationalError("目前沒有活動進行中", "請稍後再試", true);
 		if (list.length === 1 && list[0]) return this.renderSubmit(list[0]);
 
-		document.body.innerHTML =
-			`<div class="screen">` +
-			`<h1 class="screen-title">選擇活動</h1>` +
-			`<div class="event-list">` +
-			list
-				.map((event) => `<button class="btn-primary event-choice" data-event-id="${event.id}">${event.title || `活動 ${event.id}`}</button>`)
-				.join("") +
-			`</div>` +
-			`</div>`;
-		document.querySelectorAll<HTMLButtonElement>(".event-choice").forEach((button) => {
+		const screen = document.createElement("div");
+		screen.className = "screen";
+
+		const heading = document.createElement("h1");
+		heading.className = "screen-title";
+		heading.textContent = "選擇活動";
+
+		const eventList = document.createElement("div");
+		eventList.className = "event-list";
+
+		for (const event of list) {
+			const button = document.createElement("button");
+			button.className = "btn-primary event-choice";
+			button.dataset.eventId = String(event.id);
+			button.textContent = event.title || `活動 ${event.id}`;
 			button.addEventListener("click", () => {
-				const selected = list.find((event) => String(event.id) === button.dataset.eventId);
-				if (selected) this.renderSubmit(selected);
+				this.renderSubmit(event);
 			});
-		});
+			eventList.appendChild(button);
+		}
+
+		screen.append(heading, eventList);
+		document.body.replaceChildren(screen);
 	}
 
 	renderOperationalError(title: string, description: string, canRetry: boolean): void {
-		document.body.innerHTML =
-			`<div class="screen">` +
-			`<h1 class="screen-title">${title || "遇到錯誤"}</h1>` +
-			`<p class="screen-subtitle">${description || "請稍後再試"}</p>` +
-			`<div class="screen-actions">${canRetry ? '<button id="retryBtn" class="btn-primary">重試</button>' : ""}</div>` +
-			`</div>`;
-		const retryBtn = document.querySelector("#retryBtn");
-		if (retryBtn) retryBtn.addEventListener("click", () => void this.bootstrap());
+		const screen = document.createElement("div");
+		screen.className = "screen";
+
+		const heading = document.createElement("h1");
+		heading.className = "screen-title";
+		heading.textContent = title || "遇到錯誤";
+
+		const subtitle = document.createElement("p");
+		subtitle.className = "screen-subtitle";
+		subtitle.textContent = description || "請稍後再試";
+
+		const actions = document.createElement("div");
+		actions.className = "screen-actions";
+		if (canRetry) {
+			const retryBtn = document.createElement("button");
+			retryBtn.id = "retryBtn";
+			retryBtn.className = "btn-primary";
+			retryBtn.textContent = "重試";
+			retryBtn.addEventListener("click", () => void this.bootstrap());
+			actions.appendChild(retryBtn);
+		}
+
+		screen.append(heading, subtitle, actions);
+		document.body.replaceChildren(screen);
 	}
 
 	renderSubmit(event: EventItem): void {
@@ -196,14 +229,26 @@ class App {
 		}
 		this.clearStatusTimers();
 		this.closeQR();
-		document.body.innerHTML =
-			`<div class="screen">` +
-			`<h1 class="screen-title">${event.title || "提交活動數據"}</h1>` +
-			`<button id="submitBtn" class="btn-primary">提交數據</button>` +
-			`<div class="status" aria-live="polite"></div>` +
-			`</div>`;
-		const submitBtn = document.querySelector<HTMLButtonElement>("#submitBtn");
-		if (!submitBtn) return;
+
+		const screen = document.createElement("div");
+		screen.className = "screen";
+
+		const heading = document.createElement("h1");
+		heading.className = "screen-title";
+		heading.textContent = event.title || "提交活動數據";
+
+		const submitBtn = document.createElement("button");
+		submitBtn.id = "submitBtn";
+		submitBtn.className = "btn-primary";
+		submitBtn.textContent = "提交數據";
+
+		const status = document.createElement("div");
+		status.className = "status";
+		status.setAttribute("aria-live", "polite");
+
+		screen.append(heading, submitBtn, status);
+		document.body.replaceChildren(screen);
+
 		this.renderStatus(eventId, event);
 		submitBtn.addEventListener("click", async () => {
 			submitBtn.disabled = true;
@@ -227,13 +272,11 @@ class App {
 				this.renderStatus(eventId, event);
 			} catch (e) {
 				const message = e instanceof Error && e.message ? e.message : "提交失敗";
-				submitBtn.parentElement?.appendChild(
-					Object.assign(document.createElement("p"), {
-						id: "error",
-						className: "screen-subtitle error-message",
-						innerHTML: message,
-					})
-				);
+				const errorEl = document.createElement("p");
+				errorEl.id = "error";
+				errorEl.className = "screen-subtitle error-message";
+				errorEl.textContent = message;
+				submitBtn.parentElement?.appendChild(errorEl);
 			} finally {
 				submitBtn.textContent = "提交數據";
 				submitBtn.disabled = false;
@@ -246,7 +289,16 @@ class App {
 		this.closeQR();
 		const screen = document.querySelector<HTMLElement>(".status");
 		if (!screen) return;
-		screen.innerHTML = "<div class='spinner' aria-hidden='true'></div><p class='screen-subtitle'>載入中...</p>";
+
+		const spinner = document.createElement("div");
+		spinner.className = "spinner";
+		spinner.setAttribute("aria-hidden", "true");
+
+		const loadingText = document.createElement("p");
+		loadingText.className = "screen-subtitle";
+		loadingText.textContent = "載入中...";
+
+		screen.replaceChildren(spinner, loadingText);
 		let refreshing = false;
 
 		const refresh = async (): Promise<void> => {
@@ -260,7 +312,7 @@ class App {
 						return;
 					}
 					this.clearStatusTimers();
-					screen.innerHTML = "";
+					screen.replaceChildren();
 					return;
 				}
 				this.renderStatusResult(screen, eventId, event, result);
@@ -288,7 +340,7 @@ class App {
 			this.closeQR();
 		}
 		const identity = result.agentName && result.agentFaction;
-		screen.innerHTML = "";
+		screen.replaceChildren();
 		if (result.checkedIn) this.renderCheckedIn(screen);
 		else if (identity && result.agentName && result.agentFaction) {
 			this.renderQR(screen, eventId, result.agentName, result.agentFaction);
@@ -329,15 +381,21 @@ class App {
 	}
 
 	renderCheckedIn(screen: HTMLElement): void {
-		screen.appendChild(Object.assign(document.createElement("div"), { className: "status-inner status-checkin", innerHTML: "✅ 已簽到" }));
+		const el = document.createElement("div");
+		el.className = "status-inner status-checkin";
+		el.textContent = "✅ 已簽到";
+		screen.appendChild(el);
 	}
 
 	renderQualification(screen: HTMLElement, result: UserStatus): void {
 		if (!result.checkedIn) return;
 		const qualification = document.createElement("div");
 		qualification.className = result.qualifies ? "status-inner qualification qualification-met" : "status-inner qualification";
-		const ap = result.apGained == null ? "尚未提交第二次數據" : `AP 增加：${result.apGained}`;
-		qualification.innerHTML = `<strong>${result.qualifies ? "已達成 IFS 參與要求" : "尚未達成 IFS 參與要求"}</strong><span>${ap}</span>`;
+		const strong = document.createElement("strong");
+		strong.textContent = result.qualifies ? "已達成 IFS 參與要求" : "尚未達成 IFS 參與要求";
+		const span = document.createElement("span");
+		span.textContent = result.apGained == null ? "尚未提交第二次數據" : `AP 增加：${result.apGained}`;
+		qualification.append(strong, span);
 		screen.appendChild(qualification);
 	}
 

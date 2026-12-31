@@ -896,7 +896,7 @@ test("8. API_BASE resolution: ?apiBase=, window.IFS_API_BASE, precedence, and un
 			assert.ok(env.fetchCalls.some((c) => c.url === "/api/events" && c.credentials === "include"));
 		});
 
-		await t.test(`${label}: ?apiBase= overrides window.IFS_API_BASE and trims trailing slashes`, async (st) => {
+		await t.test(`${label}: ?apiBase= query override is ignored and window.IFS_API_BASE is used`, async (st) => {
 			const env = await mountFrontend(st, {
 				modulePath,
 				url: "https://ifshk-checkin-helper.pages.dev/?apiBase=https://query.example.com/v1///",
@@ -907,8 +907,8 @@ test("8. API_BASE resolution: ?apiBase=, window.IFS_API_BASE, precedence, and un
 				},
 			});
 			await flushAsync();
-			assert.equal(env.app.api.API_BASE, "https://query.example.com/v1");
-			assert.ok(env.fetchCalls.some((c) => c.url === "https://query.example.com/v1/api/bot"));
+			assert.equal(env.app.api.API_BASE, "https://window.example.com/v2");
+			assert.ok(env.fetchCalls.some((c) => c.url === "https://window.example.com/v2/api/bot"));
 		});
 
 		await t.test(`${label}: window.IFS_API_BASE used when ?apiBase is absent`, async (st) => {
@@ -940,3 +940,70 @@ test("8. API_BASE resolution: ?apiBase=, window.IFS_API_BASE, precedence, and un
 		});
 	}
 });
+
+test("9. F-012 regression: ?apiBase= is ignored and untrusted HTML renders as literal text with zero injected elements", async (t) => {
+	const xssPayload = "<img src=x onerror=alert(1)><script>evil()</script>";
+	const env = await mountFrontend(t, {
+		url: "https://ifshk-checkin-helper.pages.dev/?apiBase=https://evil.example",
+		clipboardReadText: async () => VALID_STAT_FIRST,
+		fetchHandler: async (url) => {
+			if (url.endsWith("/api/bot")) return { ok: true, status: 200, json: { ok: true, username: "HKFirstSaturdayBot" } };
+			if (url.endsWith("/api/events")) {
+				return {
+					ok: true,
+					status: 200,
+					json: {
+						ok: true,
+						events: [
+							{ id: xssPayload, title: xssPayload },
+							{ id: 2, title: "Safe Event" },
+						],
+					},
+				};
+			}
+			if (url.includes("/status")) {
+				return {
+					ok: true,
+					status: 200,
+					json: {
+						ok: true,
+						agentName: "TestAgent",
+						agentFaction: "Enlightened",
+						checkedIn: true,
+						qualifies: false,
+						apGained: xssPayload,
+					},
+				};
+			}
+			if (url.includes("/submit")) {
+				return { ok: false, status: 400, json: { ok: false, error: xssPayload } };
+			}
+			return { ok: false, status: 404, json: { ok: false, error: "not_found" } };
+		},
+	});
+
+	await flushAsync();
+	// (i) ?apiBase=https://evil.example must be ignored -> API_BASE === ""
+	assert.equal(env.app.api.API_BASE, "", "Untrusted ?apiBase= query parameter must not override API_BASE");
+	assert.ok(env.fetchCalls.every((c) => c.url.startsWith("/")), "All API requests must stay same-origin");
+
+	// (ii) Multi-event list renders malicious event.id / event.title as literal text
+	assert.equal(env.document.body.querySelectorAll("img, script").length, 0, "Event list must not inject <img> or <script>");
+	const xssChoice = env.document.querySelectorAll<HTMLButtonElement>(".event-choice")[0];
+	assert.equal(xssChoice?.dataset.eventId, xssPayload);
+	assert.equal(xssChoice?.textContent, xssPayload);
+
+	// Select malicious event -> submit screen title, submit error, and apGained render as literal text
+	xssChoice?.click();
+	await flushAsync();
+	assert.equal(env.document.querySelector(".screen-title")?.textContent, xssPayload);
+	assert.equal(env.document.querySelector(".qualification span")?.textContent, `AP 增加：${xssPayload}`);
+	assert.equal(env.document.body.querySelectorAll("img, script").length, 0, "Submit/status screen must not inject <img> or <script>");
+
+	// Trigger submit error containing HTML/script payload
+	env.document.querySelector<HTMLButtonElement>("#submitBtn")?.click();
+	await flushAsync();
+	assert.equal(env.document.querySelector("#error")?.textContent, xssPayload);
+	assert.equal(env.document.body.querySelectorAll("img, script").length, 0, "Submit error must not inject <img> or <script>");
+});
+

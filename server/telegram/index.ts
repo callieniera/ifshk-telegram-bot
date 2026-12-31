@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { functions } from "../helpers/index.ts";
 import TelegramMethods from "./methods.ts";
@@ -39,9 +40,9 @@ class TelegramApp implements TelegramAppLike {
 
 	async #init(url: string, endpoint: string, allowed_updates: string[] = ["message"]): Promise<void> {
 		this.handlers = new TelegramHandlers(this.#instances);
+		this.#secret_token = functions.rand.token();
 		this.#instances.server.post<{ Body: TelegramUpdate }>(`/${endpoint}`, this.#Listener.bind(this));
 		await this.methods.deleteWebhook();
-		this.#secret_token = functions.rand.token();
 		const tg_res = await this.methods.getMe();
 		if (!tg_res.ok || !tg_res.result) {
 			functions.console("appstart", "Telegram getMe failed:", JSON.stringify(tg_res));
@@ -73,8 +74,13 @@ class TelegramApp implements TelegramAppLike {
 
 	async #Listener(request: FastifyRequest<{ Body: TelegramUpdate }>, reply: FastifyReply): Promise<FastifyReply> {
 		const secretHeader = request.headers["x-telegram-bot-api-secret-token"];
-		if (!secretHeader || secretHeader !== this.#secret_token) {
-			return reply.code(200).send();
+		if (!this.#secret_token || typeof secretHeader !== "string") {
+			return reply.code(401).send();
+		}
+		const expectedBuf = Buffer.from(this.#secret_token, "utf8");
+		const actualBuf = Buffer.from(secretHeader, "utf8");
+		if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+			return reply.code(401).send();
 		}
 		const json = this.utils.chat_info(request.body ?? {});
 		if (!this.handlers) return reply.code(200).send();

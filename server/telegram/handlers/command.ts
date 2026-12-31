@@ -25,7 +25,12 @@ class TelegramCommandHandlers {
 				const match = value.match(/^(\d+)-(.+)$/);
 				if (!match?.[1] || !match[2]) return false;
 				const eventID = Number(match[1]);
-				const agentName = decodeURIComponent(match[2]);
+				let agentName: string;
+				try {
+					agentName = decodeURIComponent(match[2]);
+				} catch {
+					return false;
+				}
 				setImmediate(async () => {
 					const i18n = this.#instances.i18n;
 					const methods = this.#instances.telegram?.methods;
@@ -103,8 +108,21 @@ class TelegramCommandHandlers {
 			const eventsApi = this.#instances.events;
 			if (!methods || !eventsApi) return;
 			const locale = i18n.resolveLocale(user_info.language_code);
-			const eventID = Number(new URL(message_info.content).searchParams.get("e"));
 			try {
+				const parsedUrl = new URL(String(message_info.content).trim());
+				const eventIdRaw = parsedUrl.searchParams.get("e") ?? "";
+				if (
+					parsedUrl.protocol !== "https:" ||
+					parsedUrl.hostname !== "fevgames.net" ||
+					parsedUrl.pathname !== "/ifs/event/" ||
+					!/^\d+$/.test(eventIdRaw)
+				) {
+					return;
+				}
+				const eventID = Number(eventIdRaw);
+				if (!Number.isSafeInteger(eventID) || eventID <= 0) {
+					return;
+				}
 				const eventObj = eventsApi.createNewEvent({ eventID });
 				await eventObj.initSync();
 				const details = eventObj.details;

@@ -5,6 +5,7 @@ import Fastify from "fastify";
 import HTTPToken from "../server/http/token.ts";
 import TelegramUtils from "../server/telegram/utils.ts";
 import TelegramHandlers from "../server/telegram/handlers/index.ts";
+import TelegramApp from "../server/telegram/index.ts";
 import I18n from "../server/i18n/index.ts";
 import type {
 	AppInstances,
@@ -587,3 +588,155 @@ test("TelegramHandlers permission gates: admin vs non-admin, leader vs non-leade
 	assert.equal(leaderEvtCalls.setSheet.length, 1, "Group chat sheet message must not call setSheet");
 	assert.equal(destroyedEvents.length, 0);
 });
+
+test("F-013 regression: webhook returns 401 on missing/wrong secret and malformed /new & /start cause zero unhandled rejections", async (t) => {
+	const prevAdmins = process.env.GLOBAL_ADMIN_IDS;
+	process.env.GLOBAL_ADMIN_IDS = "[]";
+	const server = Fastify({ logger: false });
+	const origFetch = globalThis.fetch;
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown): void => {
+		unhandled.push(reason);
+	};
+	process.on("unhandledRejection", onUnhandled);
+
+	let capturedSecretToken = "";
+	const outboundCalls: string[] = [];
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+		outboundCalls.push(url);
+		if (url.endsWith("/deleteWebhook")) return Response.json({ ok: true, result: true });
+		if (url.endsWith("/getMe")) return Response.json({ ok: true, result: { id: 1, username: "IFSAuthBot", first_name: "IFSAuthBot" } });
+		if (url.endsWith("/setWebhook")) {
+			const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { secret_token?: string }) : {};
+			capturedSecretToken = body.secret_token ?? "";
+			return Response.json({ ok: true, result: true, description: "Webhook was set" });
+		}
+		if (
+			url.endsWith("/setMyDefaultAdministratorRights") ||
+			url.endsWith("/deleteMyAllCommands") ||
+			url.endsWith("/deleteMyCommands") ||
+			url.endsWith("/sendMessage")
+		) {
+			return Response.json({ ok: true, result: { message_id: 999 } });
+		}
+		throw new Error(`Unexpected outbound fetch: ${url}`);
+	}) as typeof fetch;
+
+	t.after(async () => {
+		if (prevAdmins === undefined) delete process.env.GLOBAL_ADMIN_IDS;
+		else process.env.GLOBAL_ADMIN_IDS = prevAdmins;
+		process.off("unhandledRejection", onUnhandled);
+		globalThis.fetch = origFetch;
+		await server.close();
+	});
+
+	const createdEvents: EventInitOptions[] = [];
+	const instances: AppInstances = {
+		server,
+		onclose: [],
+		google: {
+			async getServiceAccountToken() {
+				return "tok";
+			},
+			clearCachedToken() {},
+		},
+		i18n: new I18n(),
+		events: {
+			initSync: async () => true,
+			createNewEvent(opt) {
+				createdEvents.push(opt);
+				return makeFakeEvent({ id: 1, leaderUsername: "leader" }).evt;
+			},
+			noteLeaderSight() {},
+			getLeaderEvents() {
+				return [];
+			},
+			getCurrentEvent() {
+				return [];
+			},
+			getEvent() {
+				return null;
+			},
+			destroyEvent() {},
+			scheduleSave() {},
+		},
+	};
+
+	const tg = new TelegramApp(instances, {
+		url: "https://bot.example.com",
+		token: "test-token",
+		endpoint: "telegram",
+		allowed_updates: ["message", "callback_query"],
+	});
+	instances.telegram = tg;
+	await tg.initedSync();
+	assert.ok(capturedSecretToken.length > 0, "Expected webhook secret token to be generated and registered");
+
+	const malformedNewUpdate = {
+		update_id: 101,
+		message: {
+			message_id: 10,
+			chat: { id: 42, type: "private" },
+			from: { id: 42, username: "alice", language_code: "en" },
+			text: "/new foo https://fevgames.net/ifs/event/?e=1",
+			entities: [{ type: "bot_command", offset: 0, length: 4 }],
+		},
+	};
+
+	// (i) Missing secret token -> 401
+	const missingRes = await server.inject({
+		method: "POST",
+		url: "/telegram",
+		payload: malformedNewUpdate,
+	});
+	assert.equal(missingRes.statusCode, 401, "Missing secret token must return 401");
+
+	// (i) Wrong secret token -> 401
+	const wrongRes = await server.inject({
+		method: "POST",
+		url: "/telegram",
+		headers: { "x-telegram-bot-api-secret-token": "wrong-secret" },
+		payload: malformedNewUpdate,
+	});
+	assert.equal(wrongRes.statusCode, 401, "Wrong secret token must return 401");
+
+	// (ii) Valid secret + malformed /new URL -> 200, no event created, no unhandled rejection
+	const badNewRes = await server.inject({
+		method: "POST",
+		url: "/telegram",
+		headers: { "x-telegram-bot-api-secret-token": capturedSecretToken },
+		payload: malformedNewUpdate,
+	});
+	assert.equal(badNewRes.statusCode, 200);
+	await flushImmediate();
+	await flushImmediate();
+	assert.equal(createdEvents.length, 0, "Malformed /new URL must not create an event");
+
+	// (ii) Valid secret + malformed /start checkin-1-%ZZ -> 200, no URIError unhandled rejection
+	const badStartRes = await server.inject({
+		method: "POST",
+		url: "/telegram",
+		headers: { "x-telegram-bot-api-secret-token": capturedSecretToken },
+		payload: {
+			update_id: 102,
+			message: {
+				message_id: 11,
+				chat: { id: 42, type: "private" },
+				from: { id: 42, username: "alice", language_code: "en" },
+				text: "/start checkin-1-%ZZ",
+				entities: [{ type: "bot_command", offset: 0, length: 6 }],
+			},
+		},
+	});
+	assert.equal(badStartRes.statusCode, 200);
+	await flushImmediate();
+	await flushImmediate();
+
+	assert.equal(unhandled.length, 0, `Expected zero unhandled rejections, got: ${String(unhandled[0])}`);
+	assert.ok(
+		outboundCalls.every((url) => url.startsWith("https://api.telegram.org/")),
+		"Expected only stubbed Telegram API calls with zero external network calls"
+	);
+});
+
