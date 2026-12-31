@@ -1,8 +1,8 @@
-import * as cheerio from "cheerio";
 import { getRange, updateRange, resolveTab, indexToA1, SheetsApiError, type SheetCellValue } from "./sheets.ts";
 import { JSDOM } from "jsdom";
 import * as nodeCanvas from "canvas";
 import QRCodeStyling, { type Options as QRCodeStylingOptions } from "qr-code-styling";
+import { escapeHtml } from "../telegram/methods.ts";
 
 type QRCodeStylingConstructor = typeof QRCodeStyling.default;
 const QRCodeStylingCtor: QRCodeStylingConstructor =
@@ -118,7 +118,16 @@ class EventHandlers implements EventHandlerLike {
 				channel: null,
 			};
 		} else if (!this.#details) {
-			await this.#retrieveEventData();
+			try {
+				await this.#retrieveEventData();
+			} catch (err) {
+				console.error(err);
+				if (Array.isArray(this.#inited)) {
+					for (const r of this.#inited) r(false);
+				}
+				this.#inited = true;
+				return;
+			}
 		}
 		if (Array.isArray(this.#inited)) {
 			for (const r of this.#inited) r(true);
@@ -164,76 +173,7 @@ class EventHandlers implements EventHandlerLike {
 	}
 
 	async #retrieveEventData(): Promise<void> {
-		const fevgamesResponse = await fetch(`https://fevgames.net/ifs/event/?e=${this.#opt.eventID}`);
-		const fevgamesData = await fevgamesResponse.text();
-		const $ = cheerio.load(fevgamesData);
-		const details = $("div#listing");
-		const title = details.find("h2").text();
-		let eventDateTime: Date | null = null;
-		details.find("span.info").each((_i, el) => {
-			const text = $(el).text();
-			const match = text.match(/document\.write\(jQuery\.format\.prettyDate\('([^']+)'\)\);/);
-			if (match?.[1]) {
-				const dateString = match[1];
-				const dateObj = new Date(dateString);
-				eventDateTime = new Date(dateObj.getTime() - (dateObj.getTime() % (24 * 60 * 60 * 1000)) + dateObj.getTimezoneOffset() * 60 * 1000);
-			}
-		});
-
-		const timeDetails = details.find("div.portalDetails");
-		const handleTime = (timeString: string): Date => {
-			const lower = String(timeString).toLocaleLowerCase();
-			const isPm = lower.includes("pm");
-			const [time = "0:0"] = lower.split(" ");
-			const [hours = 0, minutes = 0] = time.split(":").map(Number);
-			let adjustedHours = hours;
-			if (isPm && hours < 12) adjustedHours += 12;
-			else if (!isPm && hours === 12) adjustedHours = 0;
-			const result = new Date(eventDateTime ?? 0);
-			result.setHours(adjustedHours, minutes, 0, 0);
-			return result;
-		};
-		const timezone = timeDetails.children().eq(2).text().split(" ").join("");
-		const passcodeStartTime = handleTime(timeDetails.children().eq(4).text().trim());
-		const mediaEndTime = handleTime(timeDetails.children().eq(6).text().trim());
-		const restockTime = handleTime(timeDetails.children().eq(8).text().trim());
-		const restockEndTime = handleTime(timeDetails.children().eq(10).text().trim());
-		const passcodeEndTime = handleTime(timeDetails.children().eq(12).text().trim());
-		const leaders = details.find("td.h3").parent().next();
-		const leadersENLObj = leaders.find("a.enl");
-		const enlHref = leadersENLObj.attr("href") ?? "";
-		const leaderEnl = {
-			name: leadersENLObj.text(),
-			username: enlHref.includes("t.me") ? (enlHref.split("/").pop()?.toLocaleLowerCase() ?? null) : null,
-			id: null,
-		};
-		const leadersRESObj = leaders.find("a.res");
-		const resHref = leadersRESObj.attr("href") ?? "";
-		const leaderRes = {
-			name: leadersRESObj.text(),
-			username: resHref.includes("t.me") ? (resHref.split("/").pop()?.toLocaleLowerCase() ?? null) : null,
-			id: null,
-		};
-		const [baseIntel, baseGoogle, restockIntel, restockGoogle, channel] = Array.from(details.find("a[target='_blank']")).map(
-			(el) => el.attribs?.href ?? null
-		);
-		this.#details = {
-			eventDateTime,
-			title,
-			timezone,
-			passcodeStartTime,
-			mediaEndTime,
-			restockTime,
-			restockEndTime,
-			passcodeEndTime,
-			leaderEnl,
-			leaderRes,
-			baseIntel: baseIntel ?? null,
-			baseGoogle: baseGoogle ?? null,
-			restockIntel: restockIntel ?? null,
-			restockGoogle: restockGoogle ?? null,
-			channel: channel ?? null,
-		};
+		this.#details = await retrieveEventData(this.#opt.eventID);
 	}
 
 	get id(): number | null {
@@ -795,7 +735,7 @@ class EventHandlers implements EventHandlerLike {
 			const res = await this.#instances.telegram?.methods?.sendMessage(
 				recipient.id,
 				i18n.translate(i18n.resolveLocale(this.getLanguageCode(recipient.id)), "passcode.message", {
-					title: this.#details?.title ?? "",
+					title: escapeHtml(this.#details?.title ?? ""),
 				}),
 				opt
 			);
@@ -950,6 +890,133 @@ export function parseStatBlock(string: string, knownKeys: readonly string[] = DE
 	}
 	if (output.TimeSpan !== "ALLTIME") return { ok: false, error: "Wrong_Value_Type" };
 	return { ok: true, values: output };
+}
+
+const MAX_EVENT_HTML_BYTES = 512 * 1024;
+const EVENT_FETCH_TIMEOUT_MS = 10_000;
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+	const contentLengthHeader = response.headers.get("content-length");
+	if (contentLengthHeader !== null) {
+		const declaredLength = Number(contentLengthHeader);
+		if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+			throw new RangeError(`Event response exceeds maximum allowed size of ${maxBytes} bytes.`);
+		}
+	}
+
+	if (!response.body) {
+		const text = await response.text();
+		if (Buffer.byteLength(text, "utf8") > maxBytes) {
+			throw new RangeError(`Event response exceeds maximum allowed size of ${maxBytes} bytes.`);
+		}
+		return text;
+	}
+
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let totalBytes = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			totalBytes += value.byteLength;
+			if (totalBytes > maxBytes) {
+				await reader.cancel();
+				throw new RangeError(`Event response exceeds maximum allowed size of ${maxBytes} bytes.`);
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+
+	const merged = new Uint8Array(totalBytes);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return new TextDecoder("utf-8").decode(merged);
+}
+
+export async function retrieveEventData(eventID: number | null): Promise<EventDetails> {
+	const fevgamesResponse = await fetch(`https://fevgames.net/ifs/event/?e=${eventID}`, {
+		signal: AbortSignal.timeout(EVENT_FETCH_TIMEOUT_MS),
+	});
+	if (!fevgamesResponse.ok) {
+		throw new Error(`Failed to fetch event data: HTTP ${fevgamesResponse.status} ${fevgamesResponse.statusText}`);
+	}
+	const fevgamesData = await readBoundedText(fevgamesResponse, MAX_EVENT_HTML_BYTES);
+	const dom = new JSDOM(fevgamesData);
+	const doc = dom.window.document;
+	const details = doc.querySelector("div#listing");
+	const title = details?.querySelector("h2")?.textContent ?? "";
+	let eventDateTime: Date | null = null;
+	details?.querySelectorAll("span.info").forEach((el) => {
+		const text = el.textContent ?? "";
+		const match = text.match(/document\.write\(jQuery\.format\.prettyDate\('([^']+)'\)\);/);
+		if (match?.[1]) {
+			const dateString = match[1];
+			const dateObj = new Date(dateString);
+			eventDateTime = new Date(dateObj.getTime() - (dateObj.getTime() % (24 * 60 * 60 * 1000)) + dateObj.getTimezoneOffset() * 60 * 1000);
+		}
+	});
+
+	const timeChildren = details?.querySelector("div.portalDetails")?.children;
+	const getChildText = (idx: number): string => timeChildren?.item(idx)?.textContent ?? "";
+	const handleTime = (timeString: string): Date => {
+		const lower = String(timeString).toLocaleLowerCase();
+		const isPm = lower.includes("pm");
+		const [time = "0:0"] = lower.split(" ");
+		const [hours = 0, minutes = 0] = time.split(":").map(Number);
+		let adjustedHours = hours;
+		if (isPm && hours < 12) adjustedHours += 12;
+		else if (!isPm && hours === 12) adjustedHours = 0;
+		const result = new Date(eventDateTime ?? 0);
+		result.setHours(adjustedHours, minutes, 0, 0);
+		return result;
+	};
+	const timezone = getChildText(2).split(" ").join("");
+	const passcodeStartTime = handleTime(getChildText(4).trim());
+	const mediaEndTime = handleTime(getChildText(6).trim());
+	const restockTime = handleTime(getChildText(8).trim());
+	const restockEndTime = handleTime(getChildText(10).trim());
+	const passcodeEndTime = handleTime(getChildText(12).trim());
+	const leaders = details?.querySelector("td.h3")?.parentElement?.nextElementSibling ?? null;
+	const leadersENLObj = leaders?.querySelector("a.enl") ?? null;
+	const enlHref = leadersENLObj?.getAttribute("href") ?? "";
+	const leaderEnl = {
+		name: leadersENLObj?.textContent ?? "",
+		username: enlHref.includes("t.me") ? (enlHref.split("/").pop()?.toLocaleLowerCase() ?? null) : null,
+		id: null,
+	};
+	const leadersRESObj = leaders?.querySelector("a.res") ?? null;
+	const resHref = leadersRESObj?.getAttribute("href") ?? "";
+	const leaderRes = {
+		name: leadersRESObj?.textContent ?? "",
+		username: resHref.includes("t.me") ? (resHref.split("/").pop()?.toLocaleLowerCase() ?? null) : null,
+		id: null,
+	};
+	const [baseIntel, baseGoogle, restockIntel, restockGoogle, channel] = Array.from(details?.querySelectorAll("a[target='_blank']") ?? []).map(
+		(el) => el.getAttribute("href") ?? null
+	);
+	return {
+		eventDateTime,
+		title,
+		timezone,
+		passcodeStartTime,
+		mediaEndTime,
+		restockTime,
+		restockEndTime,
+		passcodeEndTime,
+		leaderEnl,
+		leaderRes,
+		baseIntel: baseIntel ?? null,
+		baseGoogle: baseGoogle ?? null,
+		restockIntel: restockIntel ?? null,
+		restockGoogle: restockGoogle ?? null,
+		channel: channel ?? null,
+	};
 }
 
 export default EventHandlers;

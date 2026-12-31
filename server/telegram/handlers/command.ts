@@ -1,4 +1,5 @@
 import type { AppInstances, EventInitOptions, UserInfo } from "../../types.ts";
+import { escapeHtml } from "../methods.ts";
 import type TelegramUtils from "../utils.ts";
 import type { TelegramChat, TelegramInlineKeyboardButton, TelegramMessageInfo, TelegramSendOptions } from "../types.ts";
 
@@ -31,6 +32,7 @@ class TelegramCommandHandlers {
 				} catch {
 					return false;
 				}
+				const safeAgentName = escapeHtml(agentName);
 				setImmediate(async () => {
 					const i18n = this.#instances.i18n;
 					const methods = this.#instances.telegram?.methods;
@@ -50,7 +52,7 @@ class TelegramCommandHandlers {
 							return;
 						}
 						if (typeof res === "string") {
-							void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.checked_in", { agentName })).then((v) => {
+							void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.checked_in", { agentName: safeAgentName })).then((v) => {
 								if (v.ok && v.result) evtObj.noteMessage(chat_info.id, v.result.message_id);
 							});
 							return;
@@ -63,20 +65,18 @@ class TelegramCommandHandlers {
 								void methods.sendMessage(sent.id, i18n.t(user_info, "success.checked_in_self")).then((v) => {
 									if (v.ok && v.result) evtObj.noteMessage(sent.id, v.result.message_id);
 								});
-								void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.checked_in", { agentName })).then((v) => {
+								void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.checked_in", { agentName: safeAgentName })).then((v) => {
 									if (v.ok && v.result) evtObj.noteMessage(chat_info.id, v.result.message_id);
 								});
 							}
 						} else {
-							void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.checked_in_failed", { agentName })).then((v) => {
+							void methods.sendMessage(chat_info.id, i18n.t(user_info, "success.checked_in_failed", { agentName: safeAgentName })).then((v) => {
 								if (v.ok && v.result) evtObj.noteMessage(chat_info.id, v.result.message_id);
 							});
 						}
 					} catch (err) {
 						console.error(err);
-						if (err instanceof Error && err.message) {
-							void methods.sendMessage(chat_info.id, `<i>${err.toString()}</i>`);
-						}
+						void methods.sendMessage(chat_info.id, "<i>Unable to process check-in request.</i>");
 					}
 				});
 				return false;
@@ -145,9 +145,9 @@ class TelegramCommandHandlers {
 				const zonedBroadcast = broadcastTime.toZonedDateTimeISO(formattedOffset);
 				const dateOpt: Intl.DateTimeFormatOptions = { timeZone: "Asia/Hong_Kong", dateStyle: "short", timeStyle: "medium" };
 				const text = [
-					i18n.t(user_info, "new.event_added", { title: details.title }),
+					i18n.t(user_info, "new.event_added", { title: escapeHtml(details.title) }),
 					"",
-					i18n.t(user_info, "new.timezone", { timezone: details.timezone }),
+					i18n.t(user_info, "new.timezone", { timezone: escapeHtml(details.timezone) }),
 					i18n.t(user_info, "new.accept_from", {
 						date: i18n.formatDate(zonedFrom.toInstant(), locale, { ...dateOpt, timeZone: zonedFrom.timeZoneId }),
 					}),
@@ -162,9 +162,8 @@ class TelegramCommandHandlers {
 				void methods.deleteMessage(chat_info.id, message_info.message_id);
 				void methods.sendMessage(chat_info.id, text.join("\n"), opt);
 			} catch (err) {
-				if (err instanceof Error && err.message) {
-					void methods.sendMessage(chat_info.id, `<i>${err.toString()}</i>`, opt);
-				}
+				console.error(err);
+				void methods.sendMessage(chat_info.id, "<i>Unable to add event.</i>", opt);
 			}
 		});
 		return false;
@@ -205,9 +204,12 @@ class TelegramCommandHandlers {
 				const zonedBroadcast = broadcastTime.toZonedDateTimeISO(formattedOffset);
 				const dateOpt: Intl.DateTimeFormatOptions = { timeZone: "Asia/Hong_Kong", dateStyle: "short", timeStyle: "medium" };
 				const text = [
-					i18n.t(user_info, "new.event_added_test", { title: details.title, id: eventObj.id ?? "" }),
+					i18n.t(user_info, "new.event_added_test", {
+						title: escapeHtml(details.title),
+						id: escapeHtml(String(eventObj.id ?? "")),
+					}),
 					"",
-					i18n.t(user_info, "new.timezone", { timezone: details.timezone }),
+					i18n.t(user_info, "new.timezone", { timezone: escapeHtml(details.timezone) }),
 					i18n.t(user_info, "new.accept_from", {
 						date: i18n.formatDate(zonedFrom.toInstant(), locale, { ...dateOpt, timeZone: zonedFrom.timeZoneId }),
 					}),
@@ -222,9 +224,8 @@ class TelegramCommandHandlers {
 				void methods.deleteMessage(chat_info.id, message_info.message_id);
 				void methods.sendMessage(chat_info.id, text.join("\n"), opt);
 			} catch (err) {
-				if (err instanceof Error && err.message) {
-					void methods.sendMessage(chat_info.id, `<i>${err.toString()}</i>`, opt);
-				}
+				console.error(err);
+				void methods.sendMessage(chat_info.id, "<i>Unable to create test event.</i>", opt);
 			}
 		});
 		return false;
@@ -263,7 +264,7 @@ class TelegramCommandHandlers {
 					evtObj.passcode = content;
 					const passcodeRes = await methods.sendMessage(
 						chat_info.id,
-						i18n.t(user_info, "success.passcode_set", { passcode: content }),
+						i18n.t(user_info, "success.passcode_set", { passcode: escapeHtml(content) }),
 						opt
 					);
 					if (passcodeRes.ok && passcodeRes.result) evtObj.noteMessage(chat_info.id, passcodeRes.result.message_id);

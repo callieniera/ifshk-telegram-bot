@@ -1,5 +1,6 @@
 import { classes } from "../helpers/index.ts";
 import EventHandlers from "./handle.ts";
+import { escapeHtml } from "../telegram/methods.ts";
 import type {
 	AppInstances,
 	EventAppLike,
@@ -148,7 +149,9 @@ class EventApp implements EventAppLike {
 		for (const leader of [details.leaderEnl, details.leaderRes]) {
 			if (!leader?.id) continue;
 			try {
-				const text = i18n.translate(i18n.resolveLocale(eventObj.getLanguageCode(leader.id)), "event.ended", { title: details.title });
+				const text = i18n.translate(i18n.resolveLocale(eventObj.getLanguageCode(leader.id)), "event.ended", {
+					title: escapeHtml(details.title),
+				});
 				await this.#instances.telegram?.methods?.sendMessage(leader.id, text);
 			} catch (e) {
 				console.error(e);
@@ -191,7 +194,7 @@ class EventApp implements EventAppLike {
 		if (!eventObj) return;
 		const i18n = this.#instances.i18n;
 		const { noEndStat, notMeeting } = await eventObj.getReminderRecipients();
-		const title = eventObj.details?.title ?? "";
+		const title = escapeHtml(eventObj.details?.title ?? "");
 		const sendTo = async (recipients: ParticipatedEntry[], key: string): Promise<void> => {
 			await Promise.all(
 				recipients.map(async (userObj) => {

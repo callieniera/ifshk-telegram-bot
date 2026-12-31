@@ -3,6 +3,14 @@ import type { TelegramApiResult, TelegramMessageResult, TelegramMethodsLike } fr
 
 const parse_mode = "HTML";
 
+export function escapeHtml(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
+}
+
 interface LocationInput {
 	latitude?: number;
 	lat?: number;

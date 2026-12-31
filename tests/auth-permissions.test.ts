@@ -810,4 +810,101 @@ test("F-014 regression: expired ifs_token returns 401, malformed cookie returns 
 	assert.equal(validStatusRes.headers.vary, "Cookie");
 });
 
+test("F-027 regression: Telegram HTML messages escape untrusted values and never reflect raw Error details", async () => {
+	const { default: TelegramCommandHandlers } = await import("../server/telegram/handlers/command.ts");
+	const sent: Array<{ chat_id: number | string; text: string }> = [];
+	const methods = {
+		sendMessage: async (chat_id: number | string, text: string) => {
+			sent.push({ chat_id, text });
+			return { ok: true, result: { message_id: sent.length } };
+		},
+		editMessageText: async (chat_id: number | string, _message_id: number, text: string) => {
+			sent.push({ chat_id, text });
+			return { ok: true, result: { message_id: sent.length } };
+		},
+		deleteMessage: async () => ({ ok: true }),
+		deleteMessages: async () => ({ ok: true }),
+	};
+	const i18n = new I18n();
+	const now = Date.now();
+	const xssAgent = `Agent<script>&"test"`;
+	const xssTitle = `IFS <b onclick="x">Title</b> & Co`;
+	const xssPasscode = `CODE<1>&"2"`;
+	const secretErr = new Error("INTERNAL_DB_SECRET=<script>alert(1)</script>");
 
+	let markMode: "string" | "throw" = "string";
+	const { evt } = makeFakeEvent({ id: 77, leaderUsername: "eventleader", inPasscodeWindow: true });
+	evt.details.title = xssTitle;
+	evt.details.timezone = `UTC<+8>&"HK"`;
+	evt.details.restockTime = new Date(now + 60 * 60 * 1000);
+	evt.markParticipated = async () => {
+		if (markMode === "throw") throw secretErr;
+		return "ok";
+	};
+
+	const instances = {
+		telegram: { methods, utils: undefined as unknown as TelegramUtils },
+		events: {
+			getLeaderEvents: () => [evt],
+			getCurrentEvent: () => [evt],
+			createNewEvent: () => ({
+				...evt,
+				initSync: async () => true,
+				details: { ...evt.details },
+			}),
+			destroyEvent: () => {},
+			scheduleSave: () => {},
+		},
+		i18n,
+	};
+	instances.telegram.utils = { isGlobalAdmin: () => true } as unknown as TelegramUtils;
+	const cmd = new TelegramCommandHandlers(instances as unknown as ConstructorParameters<typeof TelegramCommandHandlers>[0]);
+	const user = { id: 100, username: "eventleader", language_code: "en" };
+	const chat = { id: 100, type: "private" as const };
+
+	// 1. /start checkin with HTML metacharacters in agentName
+	cmd.start(chat, user, {
+		message_id: 1,
+		content: `checkin-77-${encodeURIComponent(xssAgent)}`,
+	});
+	await flushImmediate();
+	await flushImmediate();
+	const checkinMsg = sent.at(-1)?.text ?? "";
+	assert.ok(checkinMsg.includes("Agent&lt;script&gt;&amp;&quot;test&quot;"), `Expected escaped agentName, got: ${checkinMsg}`);
+	assert.ok(!checkinMsg.includes("<script>"), `Unescaped <script> found in: ${checkinMsg}`);
+
+	// 2. /start checkin throwing Error must not leak raw Error message or HTML
+	markMode = "throw";
+	cmd.start(chat, user, {
+		message_id: 2,
+		content: "checkin-77-NormalAgent",
+	});
+	await flushImmediate();
+	await flushImmediate();
+	const errMsg = sent.at(-1)?.text ?? "";
+	assert.ok(!errMsg.includes("INTERNAL_DB_SECRET"), `Raw error leaked in: ${errMsg}`);
+	assert.ok(!errMsg.includes("<script>"), `Unescaped error HTML leaked in: ${errMsg}`);
+
+	// 3. /passcode with HTML metacharacters
+	cmd.passcode(chat, user, {
+		message_id: 3,
+		content: xssPasscode,
+	});
+	await flushImmediate();
+	await flushImmediate();
+	const passcodeMsg = sent.at(-1)?.text ?? "";
+	assert.ok(passcodeMsg.includes("CODE&lt;1&gt;&amp;&quot;2&quot;"), `Expected escaped passcode, got: ${passcodeMsg}`);
+	assert.ok(!passcodeMsg.includes("<1>"), `Unescaped passcode angle brackets found in: ${passcodeMsg}`);
+
+	// 4. /new with HTML metacharacters in event title & timezone
+	await cmd.new(chat, user, {
+		message_id: 4,
+		content: "https://fevgames.net/ifs/event/?e=77",
+	});
+	await flushImmediate();
+	await flushImmediate();
+	const newMsg = sent.at(-1)?.text ?? "";
+	assert.ok(newMsg.includes("IFS &lt;b onclick=&quot;x&quot;&gt;Title&lt;/b&gt; &amp; Co"), `Expected escaped title, got: ${newMsg}`);
+	assert.ok(newMsg.includes("UTC&lt;+8&gt;&amp;&quot;HK&quot;"), `Expected escaped timezone, got: ${newMsg}`);
+	assert.ok(!newMsg.includes('<b onclick="x">'), `Unescaped title HTML found in: ${newMsg}`);
+});

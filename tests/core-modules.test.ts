@@ -129,3 +129,17 @@ test("rand helpers produce expected lengths and character sets", () => {
 	assert.equal(typeof num, "number");
 	assert.ok(Number.isInteger(num) && num >= 0 && num <= 9999);
 });
+
+test("F-017/F-030 regression: CI workflow declares top-level contents: read permission and verify job timeout-minutes", async () => {
+	const fs = await import("node:fs");
+	const path = await import("node:path");
+	const ciYaml = fs.readFileSync(path.resolve(".github/workflows/ci.yml"), "utf8");
+
+	assert.match(ciYaml, /^permissions:\s*\n\s{2}contents:\s*read\b/m, "Expected top-level permissions with contents: read");
+	assert.match(
+		ciYaml,
+		/^ {2}verify:\s*\n(?:(?!^ {2}\w)[\s\S])*?\n\s{4}timeout-minutes:\s*([1-9]\d*)\b/m,
+		"Expected finite positive timeout-minutes on jobs.verify"
+	);
+});
+

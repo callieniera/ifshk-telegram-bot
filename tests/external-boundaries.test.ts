@@ -428,3 +428,106 @@ test("TelegramMethods formats Bot API endpoints/payloads and handles non-OK 4xx 
 	const generalErr = await tg.sendMessage(12345, "Hi");
 	assert.deepEqual(generalErr, { ok: false, description: "Forbidden: bot was blocked by the user" });
 });
+
+test("F-018 regression: package.json does not depend on cheerio and retrieveEventData enforces timeout, ok status, 512 KiB cap, and JSDOM parsing", async (t) => {
+	const fs = await import("node:fs");
+	const path = await import("node:path");
+	const pkgJson = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")) as {
+		dependencies?: Record<string, string>;
+		devDependencies?: Record<string, string>;
+	};
+	assert.equal(pkgJson.dependencies?.cheerio, undefined, "package.json dependencies must not include cheerio");
+	assert.equal(pkgJson.devDependencies?.cheerio, undefined, "package.json devDependencies must not include cheerio");
+
+	const { retrieveEventData } = await import("../server/events/handle.ts");
+	assert.equal(typeof retrieveEventData, "function", "Expected retrieveEventData export for bounded HTML fetch");
+
+	t.after(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	// 1. Non-2xx status (502) rejects cleanly and passes AbortSignal
+	let capturedSignal: AbortSignal | null | undefined;
+	globalThis.fetch = async (_input, init) => {
+		capturedSignal = init?.signal;
+		return new Response("<html>Bad Gateway</html>", { status: 502, statusText: "Bad Gateway" });
+	};
+	await assert.rejects(() => retrieveEventData(12345), /502/);
+	assert.ok(capturedSignal instanceof AbortSignal, "Expected AbortSignal to be passed to fetch");
+
+	// 2. Oversized Content-Length header (>512 KiB) rejects cleanly
+	const oversizedBytes = 512 * 1024 + 1;
+	globalThis.fetch = async () =>
+		new Response("tiny", {
+			status: 200,
+			headers: { "content-length": String(oversizedBytes) },
+		});
+	await assert.rejects(() => retrieveEventData(12345), /size|limit|512|large/i);
+
+	// 3. Oversized streamed body without Content-Length (>512 KiB) rejects cleanly
+	globalThis.fetch = async () => {
+		const chunk = new Uint8Array(64 * 1024);
+		let sent = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (sent >= oversizedBytes + chunk.byteLength) {
+					controller.close();
+					return;
+				}
+				sent += chunk.byteLength;
+				controller.enqueue(chunk);
+			},
+		});
+		return new Response(stream, { status: 200, headers: { "content-type": "text/html" } });
+	};
+	await assert.rejects(() => retrieveEventData(12345), /size|limit|512|large/i);
+
+	// 4. Valid HTML parses identically via JSDOM
+	const sampleHtml = `
+		<div id="listing">
+			<h2>IFS Hong Kong Test</h2>
+			<span class="info">document.write(jQuery.format.prettyDate('2026-12-05T14:00:00Z'));</span>
+			<div class="portalDetails">
+				<span>0</span><span>1</span><span>UTC +8</span>
+				<span>3</span><span>1:00 PM</span>
+				<span>5</span><span>2:00 PM</span>
+				<span>7</span><span>3:00 PM</span>
+				<span>9</span><span>3:30 PM</span>
+				<span>11</span><span>4:00 PM</span>
+				<span>12</span><span>5:00 PM</span>
+			</div>
+			<table>
+				<tr><td class="h3">Leaders</td></tr>
+				<tr>
+					<td>
+						<a class="enl" href="https://t.me/EnlLead">EnlLeader</a>
+						<a class="res" href="https://t.me/ResLead">ResLeader</a>
+					</td>
+				</tr>
+			</table>
+			<a target="_blank" href="https://intel.example/base">Base Intel</a>
+			<a target="_blank" href="https://maps.example/base">Base Google</a>
+			<a target="_blank" href="https://intel.example/restock">Restock Intel</a>
+			<a target="_blank" href="https://maps.example/restock">Restock Google</a>
+			<a target="_blank" href="https://t.me/ifs_channel">Channel</a>
+		</div>
+	`;
+	globalThis.fetch = async () => new Response(sampleHtml, { status: 200, headers: { "content-type": "text/html" } });
+	const parsed = await retrieveEventData(999);
+	assert.equal(parsed.title, "IFS Hong Kong Test");
+	assert.equal(parsed.timezone, "UTC+8");
+	assert.deepEqual(parsed.leaderEnl, { name: "EnlLeader", username: "enllead", id: null });
+	assert.deepEqual(parsed.leaderRes, { name: "ResLeader", username: "reslead", id: null });
+	assert.equal(parsed.baseIntel, "https://intel.example/base");
+	assert.equal(parsed.baseGoogle, "https://maps.example/base");
+	assert.equal(parsed.restockIntel, "https://intel.example/restock");
+	assert.equal(parsed.restockGoogle, "https://maps.example/restock");
+	assert.equal(parsed.channel, "https://t.me/ifs_channel");
+	assert.ok(parsed.eventDateTime instanceof Date);
+	assert.ok(parsed.passcodeStartTime instanceof Date);
+	assert.ok(parsed.mediaEndTime instanceof Date);
+	assert.ok(parsed.restockTime instanceof Date);
+	assert.ok(parsed.restockEndTime instanceof Date);
+	assert.ok(parsed.passcodeEndTime instanceof Date);
+});
+
