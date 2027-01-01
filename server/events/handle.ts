@@ -985,16 +985,18 @@ export async function retrieveEventData(eventID: number | null): Promise<EventDe
 	const leaders = details?.querySelector("td.h3")?.parentElement?.nextElementSibling ?? null;
 	const leadersENLObj = leaders?.querySelector("a.enl") ?? null;
 	const enlHref = leadersENLObj?.getAttribute("href") ?? "";
+	const enlUsername = enlHref.includes("t.me") ? (enlHref.split("/").pop()?.trim().toLocaleLowerCase() || null) : null;
 	const leaderEnl = {
 		name: leadersENLObj?.textContent ?? "",
-		username: enlHref.includes("t.me") ? (enlHref.split("/").pop()?.toLocaleLowerCase() ?? null) : null,
+		username: enlUsername,
 		id: null,
 	};
 	const leadersRESObj = leaders?.querySelector("a.res") ?? null;
 	const resHref = leadersRESObj?.getAttribute("href") ?? "";
+	const resUsername = resHref.includes("t.me") ? (resHref.split("/").pop()?.trim().toLocaleLowerCase() || null) : null;
 	const leaderRes = {
 		name: leadersRESObj?.textContent ?? "",
-		username: resHref.includes("t.me") ? (resHref.split("/").pop()?.toLocaleLowerCase() ?? null) : null,
+		username: resUsername,
 		id: null,
 	};
 	const [baseIntel, baseGoogle, restockIntel, restockGoogle, channel] = Array.from(details?.querySelectorAll("a[target='_blank']") ?? []).map(

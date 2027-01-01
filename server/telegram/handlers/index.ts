@@ -84,7 +84,7 @@ class TelegramHandlers {
 
 	async callback_query(json: ClassifiedTelegramUpdate): Promise<unknown> {
 		const cb = json.callback_query;
-		if (!cb?.data) return false;
+		if (!cb?.data || !cb.message) return false;
 
 		const chat_info: TelegramChat = { ...cb.message.chat };
 		if (cb.message.is_topic_message) chat_info.message_thread_id = cb.message.message_thread_id;

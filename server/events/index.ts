@@ -215,11 +215,14 @@ class EventApp implements EventAppLike {
 	}
 
 	getLeaderEvents(username: string): EventHandlers[] {
+		const target = username.trim().toLocaleLowerCase();
+		if (!target) return [];
 		const events: EventHandlers[] = [];
-		const target = username.toLocaleLowerCase();
 		for (const eventObj of this.#events.values()) {
 			const details = eventObj.details;
-			if (details?.leaderEnl.username === target || details?.leaderRes.username === target) {
+			const enlUsername = details?.leaderEnl?.username?.trim().toLocaleLowerCase();
+			const resUsername = details?.leaderRes?.username?.trim().toLocaleLowerCase();
+			if ((enlUsername && enlUsername === target) || (resUsername && resUsername === target)) {
 				events.push(eventObj);
 			}
 		}

@@ -88,9 +88,10 @@ class TelegramCommandHandlers {
 	}
 
 	async new(chat_info: TelegramChat, user_info: UserInfo, message_info: TelegramMessageInfo): Promise<false> {
+		const normalizedUserName = typeof user_info.username === "string" ? user_info.username.trim().toLocaleLowerCase() : "";
 		if (
 			chat_info.id !== user_info.id ||
-			!String(user_info.username || "").length ||
+			!normalizedUserName ||
 			!String(message_info.content || "").length ||
 			!String(message_info.content).includes("https://fevgames.net/ifs/event/?e=")
 		) {
@@ -128,8 +129,9 @@ class TelegramCommandHandlers {
 				const details = eventObj.details;
 				if (!details) throw new ReferenceError("Unable to retrieve event data.");
 				if (Date.now() > details.restockTime.getTime()) throw new RangeError("Event ended.");
-				const normalizedUserName = String(user_info.username).toLocaleLowerCase();
-				if (details.leaderEnl.username !== normalizedUserName && details.leaderRes.username !== normalizedUserName) {
+				const enlUsername = details.leaderEnl?.username?.trim().toLocaleLowerCase();
+				const resUsername = details.leaderRes?.username?.trim().toLocaleLowerCase();
+				if (enlUsername !== normalizedUserName && resUsername !== normalizedUserName) {
 					if (!eventObj.sheetID) eventsApi.destroyEvent(eventID);
 					return;
 				}
