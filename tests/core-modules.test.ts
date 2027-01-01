@@ -143,3 +143,17 @@ test("F-017/F-030 regression: CI workflow declares top-level contents: read perm
 	);
 });
 
+test("F-034/F-044 regression: rand.token() uses CSPRNG and ignores stubbed Math.random", (t) => {
+	const originalRandom = Math.random;
+	t.after(() => {
+		Math.random = originalRandom;
+	});
+	Math.random = () => 0;
+
+	const t1 = rand.token();
+	const t2 = rand.token();
+	assert.equal(t1.length, 32);
+	assert.equal(t2.length, 32);
+	assert.notEqual(t1, "0".repeat(32), "rand.token() must not rely on Math.random()");
+	assert.notEqual(t1, t2, "Subsequent rand.token() calls must produce distinct tokens");
+});

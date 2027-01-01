@@ -61,6 +61,32 @@ function isTelegramApiResult<T>(value: unknown): value is TelegramApiResult<T> {
 	return typeof value === "object" && value !== null;
 }
 
+const MAX_TELEGRAM_RETRIES = 10;
+const MAX_RETRY_AFTER_SEC = 60;
+const REDACTED_KEYS = new Set(["secret_token", "token", "authorization"]);
+
+function redactTelegramLogData(value: unknown, seen = new WeakSet<object>()): unknown {
+	if (Array.isArray(value)) {
+		if (seen.has(value)) return "[Circular]";
+		seen.add(value);
+		return value.map((item) => redactTelegramLogData(item, seen));
+	}
+	if (typeof value === "object" && value !== null) {
+		if (seen.has(value)) return "[Circular]";
+		seen.add(value);
+		const out: Record<string, unknown> = {};
+		for (const [key, val] of Object.entries(value)) {
+			if (REDACTED_KEYS.has(key.toLowerCase())) {
+				out[key] = "[REDACTED]";
+			} else {
+				out[key] = redactTelegramLogData(val, seen);
+			}
+		}
+		return out;
+	}
+	return value;
+}
+
 class TelegramMethods implements TelegramMethodsLike {
 	readonly #token: string;
 
@@ -99,8 +125,14 @@ class TelegramMethods implements TelegramMethodsLike {
 			clearTimeout(timeoutId);
 			// Handle server error
 			if (!response.ok && response.status >= 500) {
+				const nextRetry = (retry ?? 0) + 1;
+				if (nextRetry > MAX_TELEGRAM_RETRIES) {
+					functions.console("telegram", "Server error retry 10+ :", response.status);
+					functions.console("telegram", "", `${JSON.stringify({ method, data: redactTelegramLogData(data) })}`);
+					return {};
+				}
 				return await new Promise<TelegramApiResult<T>>((resolve) => {
-					setTimeout(() => void this.#telegramAPI<T>(method, data, (retry || 0) + 1).then(resolve), 10 * 1000);
+					setTimeout(() => void this.#telegramAPI<T>(method, data, nextRetry).then(resolve), 10 * 1000);
 				});
 			}
 			const parsed: unknown = await response.json();
@@ -108,10 +140,17 @@ class TelegramMethods implements TelegramMethodsLike {
 
 			// Handle rate limiting
 			if (!result.ok && result.parameters?.retry_after) {
+				const nextRetry = (retry ?? 0) + 1;
+				if (nextRetry > MAX_TELEGRAM_RETRIES) {
+					functions.console("telegram", "Rate limit retry 10+ :", result.parameters.retry_after);
+					functions.console("telegram", "", `${JSON.stringify({ method, data: redactTelegramLogData(data) })}`);
+					return {};
+				}
+				const retryAfterSec = Math.min(Math.max(Number(result.parameters.retry_after) || 0, 0), MAX_RETRY_AFTER_SEC);
 				return await new Promise<TelegramApiResult<T>>((resolve) => {
 					setTimeout(
-						() => void this.#telegramAPI<T>(method, data, retry).then(resolve),
-						Number(result.parameters?.retry_after) * 1000
+						() => void this.#telegramAPI<T>(method, data, nextRetry).then(resolve),
+						retryAfterSec * 1000
 					);
 				});
 			}
@@ -119,24 +158,25 @@ class TelegramMethods implements TelegramMethodsLike {
 			if (!result.ok && result.description && this.#skipMsg.indexOf(result.description) > -1) return result;
 			else if (!result.ok) {
 				functions.console("telegram", "Method error");
-				functions.console("telegram", "", `${JSON.stringify({ method, data, result })}`);
+				functions.console("telegram", "", `${JSON.stringify({ method, data: redactTelegramLogData(data), result: redactTelegramLogData(result) })}`);
 			}
 			return result;
 		} catch (e: unknown) {
 			const err = isErrorWithCode(e) ? e : undefined;
-			if (retry && retry > 10) {
+			const nextRetry = (retry ?? 0) + 1;
+			if (nextRetry > MAX_TELEGRAM_RETRIES) {
 				functions.console("telegram", "Error retry 10+ :", err?.code || err?.name);
-				functions.console("telegram", "", `${JSON.stringify({ method, data })}`);
+				functions.console("telegram", "", `${JSON.stringify({ method, data: redactTelegramLogData(data) })}`);
 				return {};
 			}
 			if (e instanceof TypeError || err?.name === "AbortError") {
 				return await new Promise<TelegramApiResult<T>>((resolve) => {
-					if (err?.name === "AbortError") void this.#telegramAPI<T>(method, data, (retry || 0) + 1).then(resolve);
-					else setTimeout(() => void this.#telegramAPI<T>(method, data, (retry || 0) + 1).then(resolve), 15 * 1000);
+					if (err?.name === "AbortError") void this.#telegramAPI<T>(method, data, nextRetry).then(resolve);
+					else setTimeout(() => void this.#telegramAPI<T>(method, data, nextRetry).then(resolve), 15 * 1000);
 				});
 			}
 			functions.console("telegram", "Error details:", err?.message ?? String(e));
-			functions.console("telegram", "", `${JSON.stringify({ method, data })}`);
+			functions.console("telegram", "", `${JSON.stringify({ method, data: redactTelegramLogData(data) })}`);
 			return {};
 		}
 	}
@@ -198,9 +238,15 @@ class TelegramMethods implements TelegramMethodsLike {
 			});
 			clearTimeout(timeoutId);
 			if (!response.ok && response.status >= 500) {
+				const nextRetry = (retry ?? 0) + 1;
+				if (nextRetry > MAX_TELEGRAM_RETRIES) {
+					functions.console("telegram", "Server error retry 10+ :", response.status);
+					functions.console("telegram", "", `${JSON.stringify({ method, fields: redactTelegramLogData(fields) })}`);
+					return {};
+				}
 				return await new Promise<TelegramApiResult<T>>((resolve) => {
 					setTimeout(
-						() => void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, (retry || 0) + 1).then(resolve),
+						() => void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, nextRetry).then(resolve),
 						10 * 1000
 					);
 				});
@@ -208,40 +254,48 @@ class TelegramMethods implements TelegramMethodsLike {
 			const parsed: unknown = await response.json();
 			const result: TelegramApiResult<T> = isTelegramApiResult<T>(parsed) ? parsed : {};
 			if (!result.ok && result.parameters?.retry_after) {
+				const nextRetry = (retry ?? 0) + 1;
+				if (nextRetry > MAX_TELEGRAM_RETRIES) {
+					functions.console("telegram", "Rate limit retry 10+ :", result.parameters.retry_after);
+					functions.console("telegram", "", `${JSON.stringify({ method, fields: redactTelegramLogData(fields) })}`);
+					return {};
+				}
+				const retryAfterSec = Math.min(Math.max(Number(result.parameters.retry_after) || 0, 0), MAX_RETRY_AFTER_SEC);
 				return await new Promise<TelegramApiResult<T>>((resolve) => {
 					setTimeout(
-						() => void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, retry).then(resolve),
-						Number(result.parameters?.retry_after) * 1000
+						() => void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, nextRetry).then(resolve),
+						retryAfterSec * 1000
 					);
 				});
 			}
 			if (!result.ok && result.description && this.#skipMsg.indexOf(result.description) > -1) return result;
 			else if (!result.ok) {
 				functions.console("telegram", "Method error");
-				functions.console("telegram", "", `${JSON.stringify({ method, fields, result })}`);
+				functions.console("telegram", "", `${JSON.stringify({ method, fields: redactTelegramLogData(fields), result: redactTelegramLogData(result) })}`);
 			}
 			return result;
 		} catch (e: unknown) {
 			const err = isErrorWithCode(e) ? e : undefined;
-			if (retry && retry > 10) {
+			const nextRetry = (retry ?? 0) + 1;
+			if (nextRetry > MAX_TELEGRAM_RETRIES) {
 				functions.console("telegram", "Error retry 10+ :", err?.code || err?.name);
-				functions.console("telegram", "", `${JSON.stringify({ method, fields })}`);
+				functions.console("telegram", "", `${JSON.stringify({ method, fields: redactTelegramLogData(fields) })}`);
 				return {};
 			}
 			if (e instanceof TypeError || err?.name === "AbortError") {
 				return await new Promise<TelegramApiResult<T>>((resolve) => {
 					if (err?.name === "AbortError") {
-						void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, (retry || 0) + 1).then(resolve);
+						void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, nextRetry).then(resolve);
 					} else {
 						setTimeout(
-							() => void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, (retry || 0) + 1).then(resolve),
+							() => void this.#telegramAPIMultipart<T>(method, fields, fileField, fileBuffer, filename, nextRetry).then(resolve),
 							15 * 1000
 						);
 					}
 				});
 			}
 			functions.console("telegram", "Error details:", err?.message ?? String(e));
-			functions.console("telegram", "", `${JSON.stringify({ method, fields })}`);
+			functions.console("telegram", "", `${JSON.stringify({ method, fields: redactTelegramLogData(fields) })}`);
 			return {};
 		}
 	}

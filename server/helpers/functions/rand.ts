@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 type RandKind = "str" | "int" | "token";
 
 const CHARSETS: Record<RandKind, string> = {
@@ -10,7 +12,7 @@ function random(m = 9, func: RandKind = "str"): string {
 	let s = "";
 	const r = CHARSETS[func];
 	for (let i = 0; i < m; i++) {
-		s += r.charAt(Math.floor(Math.random() * r.length));
+		s += r.charAt(crypto.randomInt(0, r.length));
 	}
 	return s;
 }

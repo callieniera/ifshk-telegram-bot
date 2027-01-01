@@ -908,3 +908,131 @@ test("F-027 regression: Telegram HTML messages escape untrusted values and never
 	assert.ok(newMsg.includes("UTC&lt;+8&gt;&amp;&quot;HK&quot;"), `Expected escaped timezone, got: ${newMsg}`);
 	assert.ok(!newMsg.includes('<b onclick="x">'), `Unescaped title HTML found in: ${newMsg}`);
 });
+
+test("F-036 regression: empty/whitespace usernames never match leader events, trailing-slash t.me/ yields null, and callback_query guards missing cb.message", async (t) => {
+	const originalFetch = globalThis.fetch;
+	t.after(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	// 1. retrieveEventData with trailing-slash t.me/ links yields null usernames (never "")
+	const { retrieveEventData } = await import("../server/events/handle.ts");
+	const htmlWithTrailingSlash = `
+		<div id="listing">
+			<h2>Slash Leader Event</h2>
+			<span class="info">document.write(jQuery.format.prettyDate('2026-12-05T14:00:00Z'));</span>
+			<div class="portalDetails">
+				<span>0</span><span>1</span><span>UTC +8</span>
+				<span>3</span><span>1:00 PM</span>
+				<span>5</span><span>2:00 PM</span>
+				<span>7</span><span>3:00 PM</span>
+				<span>9</span><span>3:30 PM</span>
+				<span>11</span><span>4:00 PM</span>
+				<span>12</span><span>5:00 PM</span>
+			</div>
+			<table>
+				<tr><td class="h3">Leaders</td></tr>
+				<tr>
+					<td>
+						<a class="enl" href="https://t.me/">EnlBlank</a>
+						<a class="res" href="https://t.me/">ResBlank</a>
+					</td>
+				</tr>
+			</table>
+		</div>
+	`;
+	globalThis.fetch = async () => new Response(htmlWithTrailingSlash, { status: 200, headers: { "content-type": "text/html" } });
+	const parsed = await retrieveEventData(42);
+	assert.equal(parsed.leaderEnl.username, null, "Expected trailing-slash t.me/ ENL leader username to be null");
+	assert.equal(parsed.leaderRes.username, null, "Expected trailing-slash t.me/ RES leader username to be null");
+
+	// 2. EventApp.getLeaderEvents rejects empty / whitespace usernames even when event leader username is ""
+	const { default: EventApp } = await import("../server/events/index.ts");
+	const server = Fastify({ logger: false });
+	t.after(async () => {
+		await server.close();
+	});
+	const appInstances: AppInstances = {
+		server,
+		onclose: [],
+		google: {
+			async getServiceAccountToken() {
+				return "tok";
+			},
+			clearCachedToken() {},
+		},
+		i18n: new I18n(),
+	};
+	const eventApp = new EventApp(appInstances);
+	appInstances.events = eventApp;
+	await eventApp.initSync();
+	const now = Date.now();
+	eventApp.createNewEvent({
+		eventID: 901,
+		details: {
+			eventDateTime: new Date(now),
+			title: "Blank Leader Event",
+			timezone: "UTC+8",
+			passcodeStartTime: new Date(now - 60_000),
+			mediaEndTime: new Date(now + 60 * 60_000),
+			restockTime: new Date(now + 60 * 60_000),
+			restockEndTime: new Date(now + 90 * 60_000),
+			passcodeEndTime: new Date(now + 90 * 60_000),
+			leaderEnl: { name: "BlankEnl", username: "", id: null },
+			leaderRes: { name: "BlankRes", username: "   ", id: null },
+			baseIntel: null,
+			baseGoogle: null,
+			restockIntel: null,
+			restockGoogle: null,
+			channel: null,
+		},
+	});
+	assert.deepEqual(eventApp.getLeaderEvents(""), [], "Empty username must never match events");
+	assert.deepEqual(eventApp.getLeaderEvents("   "), [], "Whitespace username must never match events");
+	eventApp.destroyEvent(901);
+	for (const fn of appInstances.onclose) fn();
+
+	// 3. TelegramCommandHandlers.new rejects missing or whitespace-only username without creating event
+	const { default: TelegramCommandHandlers } = await import("../server/telegram/handlers/command.ts");
+	let createCalled = 0;
+	const cmd = new TelegramCommandHandlers({
+		...appInstances,
+		events: {
+			...eventApp,
+			createNewEvent: () => {
+				createCalled++;
+				throw new Error("should not be called");
+			},
+		},
+	} as unknown as ConstructorParameters<typeof TelegramCommandHandlers>[0]);
+	assert.equal(
+		await cmd.new(
+			{ id: 100, type: "private" },
+			{ id: 100, username: undefined, language_code: "en" },
+			{ message_id: 1, content: "https://fevgames.net/ifs/event/?e=901" }
+		),
+		false
+	);
+	assert.equal(
+		await cmd.new(
+			{ id: 100, type: "private" },
+			{ id: 100, username: "   ", language_code: "en" },
+			{ message_id: 2, content: "https://fevgames.net/ifs/event/?e=901" }
+		),
+		false
+	);
+	assert.equal(createCalled, 0, "command.new must not create events for missing/whitespace usernames");
+
+	// 4. TelegramHandlers.callback_query guards missing cb.message without throwing TypeError
+	const handlers = new TelegramHandlers(appInstances);
+	const cbResult = await handlers.callback_query({
+		type: "callback_query",
+		callback_query: {
+			id: "cb-no-msg",
+			from: { id: 100, is_bot: false, first_name: "InlineUser" },
+			data: "stat_901",
+		},
+	});
+	assert.equal(cbResult, false, "callback_query without message must return false cleanly");
+});
+

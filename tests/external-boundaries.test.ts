@@ -128,14 +128,26 @@ test("GoogleServiceAccountAuth signs valid RS256 JWT, exchanges/caches token, cl
 		});
 	await assert.rejects(() => auth.getServiceAccountToken(), /Google OAuth error: Invalid JWT Signature\./);
 
-	// OAuth HTTP 5xx malformed JSON body
+	// OAuth HTTP 5xx malformed JSON body (non-JSON error handled cleanly without SyntaxError, with AbortSignal timeout)
+	let oauthSignal: AbortSignal | null | undefined;
 	auth.clearCachedToken();
-	globalThis.fetch = async () =>
-		new Response("<html>502 Bad Gateway</html>", {
+	globalThis.fetch = async (_input, init) => {
+		oauthSignal = init?.signal;
+		return new Response("<html>502 Bad Gateway</html>", {
 			status: 502,
 			headers: { "Content-Type": "text/html" },
 		});
-	await assert.rejects(() => auth.getServiceAccountToken(), SyntaxError);
+	};
+	await assert.rejects(
+		() => auth.getServiceAccountToken(),
+		(err: unknown) => {
+			assert.ok(err instanceof Error);
+			assert.equal(err instanceof SyntaxError, false, "Non-JSON OAuth 502 must not throw SyntaxError");
+			assert.match(err.message, /502/);
+			return true;
+		}
+	);
+	assert.ok(oauthSignal instanceof AbortSignal, "Expected AbortSignal timeout to be passed to OAuth fetch");
 });
 
 test("Sheets API helper constructs requests with Bearer auth and handles indexToA1, resolveTab, getRange, updateRange, appendRows", async (t) => {
@@ -531,3 +543,124 @@ test("F-018 regression: package.json does not depend on cheerio and retrieveEven
 	assert.ok(parsed.passcodeEndTime instanceof Date);
 });
 
+test("F-028/F-039 regression: Sheets API passes AbortSignal timeout and retries non-JSON 502 HTML gateway errors", async (t) => {
+	t.after(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	let calls = 0;
+	let capturedSignal: AbortSignal | null | undefined;
+	globalThis.fetch = async (_input, init) => {
+		calls++;
+		capturedSignal = init?.signal;
+		if (calls === 1) {
+			return new Response("<html>502 Bad Gateway</html>", {
+				status: 502,
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		return new Response(JSON.stringify({ values: [["ok-after-502"]] }), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	};
+
+	const rows = await getRange("tok", "sid", "'Data'!A1");
+	assert.deepEqual(rows, [["ok-after-502"]]);
+	assert.equal(calls, 2, "Expected non-JSON 502 to trigger retry and succeed");
+	assert.ok(capturedSignal instanceof AbortSignal, "Expected AbortSignal timeout to be passed to Sheets fetch");
+});
+
+test("F-019/F-031/F-039/F-040 regression: TelegramMethods bounds 5xx & retry_after retries (max 10, 60s cap) and redacts secret_token in logs", async (t) => {
+	const originalSetTimeout = globalThis.setTimeout;
+	const originalConsoleLog = console.log;
+	const originalConsoleError = console.error;
+	const originalConsoleWarn = console.warn;
+
+	const loggedChunks: string[] = [];
+	const capture = (...args: unknown[]) => {
+		loggedChunks.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+	};
+	console.log = capture;
+	console.error = capture;
+	console.warn = capture;
+
+	const scheduledDelays: number[] = [];
+	globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+		if (ms && ms >= 1000) {
+			scheduledDelays.push(ms);
+			return originalSetTimeout(fn, 0, ...args);
+		}
+		return originalSetTimeout(fn, ms, ...args);
+	}) as typeof setTimeout;
+
+	t.after(() => {
+		globalThis.fetch = originalFetch;
+		globalThis.setTimeout = originalSetTimeout;
+		console.log = originalConsoleLog;
+		console.error = originalConsoleError;
+		console.warn = originalConsoleWarn;
+	});
+
+	const tg = new TelegramMethods("987654:TEST_BOT_TOKEN");
+	const secretToken = "TOP_SECRET_WEBHOOK_TOKEN_12345";
+
+	// 1. 400 error on setWebhook must redact secret_token in logs
+	globalThis.fetch = async () =>
+		new Response(JSON.stringify({ ok: false, description: "Bad Request: invalid webhook url" }), {
+			status: 400,
+			headers: { "Content-Type": "application/json" },
+		});
+	await tg.setWebhook("https://invalid.example/tg", secretToken, ["message"]);
+	const joinedAfterWebhook = loggedChunks.join("\n");
+	assert.ok(!joinedAfterWebhook.includes(secretToken), "secret_token must be redacted from Telegram error logs");
+	assert.ok(joinedAfterWebhook.includes("[REDACTED]"), "Expected [REDACTED] placeholder in Telegram error logs");
+
+	// 2. Persistent 500 server error must stop after max 10 retries (11 total attempts)
+	loggedChunks.length = 0;
+	scheduledDelays.length = 0;
+	let attempts500 = 0;
+	globalThis.fetch = async () => {
+		attempts500++;
+		if (attempts500 > 15) {
+			return new Response(JSON.stringify({ ok: false, description: "STOP_INFINITE_RETRY" }), {
+				status: 400,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		return new Response("<html>500 Internal Server Error</html>", {
+			status: 500,
+			headers: { "Content-Type": "text/html" },
+		});
+	};
+	const res500 = await tg.setWebhook("https://bot.example/tg", secretToken, ["message"]);
+	assert.deepEqual(res500, {});
+	assert.equal(attempts500, 11, `Expected 1 initial attempt + 10 retries (11 total) on 500, got ${attempts500}`);
+	assert.ok(!loggedChunks.join("\n").includes(secretToken), "secret_token must be redacted from 500 retry-limit logs");
+
+	// 3. Persistent retry_after must stop after max 10 retries (11 total attempts) and cap delay at 60s
+	loggedChunks.length = 0;
+	scheduledDelays.length = 0;
+	let attempts429 = 0;
+	globalThis.fetch = async () => {
+		attempts429++;
+		if (attempts429 > 15) {
+			return new Response(JSON.stringify({ ok: false, description: "STOP_INFINITE_RETRY" }), {
+				status: 400,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		return new Response(
+			JSON.stringify({ ok: false, error_code: 429, description: "Too Many Requests", parameters: { retry_after: 999 } }),
+			{ status: 429, headers: { "Content-Type": "application/json" } }
+		);
+	};
+	const res429 = await tg.setWebhook("https://bot.example/tg", secretToken, ["message"]);
+	assert.deepEqual(res429, {});
+	assert.equal(attempts429, 11, `Expected 1 initial attempt + 10 retries (11 total) on retry_after, got ${attempts429}`);
+	assert.ok(
+		scheduledDelays.every((d) => d <= 60_000),
+		`Expected retry_after delays to be capped at 60000ms, got: ${JSON.stringify(scheduledDelays)}`
+	);
+	assert.ok(!loggedChunks.join("\n").includes(secretToken), "secret_token must be redacted from 429 retry-limit logs");
+});

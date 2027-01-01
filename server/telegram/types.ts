@@ -28,7 +28,7 @@ export interface TelegramMessage {
 export interface TelegramCallbackQuery {
 	id: string;
 	from: UserInfo;
-	message: TelegramMessage;
+	message?: TelegramMessage;
 	data?: string;
 }
 

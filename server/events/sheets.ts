@@ -45,11 +45,19 @@ async function sheetsRequest(
 			Authorization: `Bearer ${token}`,
 			"Content-Type": "application/json",
 		},
+		signal: AbortSignal.timeout(15_000),
 	};
 	if (body !== undefined) opts.body = JSON.stringify(body);
 
 	const res = await fetch(url, opts);
-	const data: unknown = await res.json();
+	const rawText = await res.text();
+	let data: unknown;
+	let jsonParseFailed = false;
+	try {
+		data = rawText.length ? JSON.parse(rawText) : undefined;
+	} catch {
+		jsonParseFailed = true;
+	}
 
 	if (!res.ok) {
 		const status = res.status;
@@ -62,6 +70,10 @@ async function sheetsRequest(
 		const errorObj = isRecord(data) && isRecord(data.error) ? data.error : undefined;
 		const msg = typeof errorObj?.message === "string" ? errorObj.message : `HTTP ${status}`;
 		throw new SheetsApiError(`Sheets API: ${msg}`, status, errorObj);
+	}
+
+	if (jsonParseFailed) {
+		throw new SheetsApiError(`Sheets API: invalid JSON response (HTTP ${res.status})`, res.status);
 	}
 
 	return data;

@@ -62,11 +62,19 @@ class GoogleServiceAccountAuth implements GoogleAuthLike {
 					grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
 					assertion: jwt,
 				}),
+				signal: AbortSignal.timeout(15_000),
 			});
-			const tokenJson: unknown = await tokenRes.json();
+			const rawText = await tokenRes.text();
+			let tokenJson: unknown;
+			try {
+				tokenJson = rawText.length ? JSON.parse(rawText) : undefined;
+			} catch {
+				tokenJson = undefined;
+			}
 			if (!isRecord(tokenJson) || typeof tokenJson.access_token !== "string" || !tokenJson.access_token.length) {
-				const errDesc = isRecord(tokenJson) ? tokenJson.error_description ?? tokenJson.error : undefined;
-				throw new Error(`Google OAuth error: ${String(errDesc)}`);
+				const errDesc = isRecord(tokenJson) ? (tokenJson.error_description ?? tokenJson.error) : undefined;
+				const detail = errDesc !== undefined ? String(errDesc) : `HTTP ${tokenRes.status}`;
+				throw new Error(`Google OAuth error: ${detail}`);
 			}
 
 			this.#accessToken = tokenJson.access_token;
